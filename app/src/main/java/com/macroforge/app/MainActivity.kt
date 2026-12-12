@@ -33,10 +33,10 @@ fun AppRoot() {
 
     if (screen == "test") {
         TapTestScreen(onBack = { screen = "dashboard" })
-    } else if (screen == "capture") {
-        CaptureTestScreen(onBack = { screen = "dashboard" })
     } else if (screen == "targets") {
         TargetsScreen(onBack = { screen = "dashboard" })
+    } else if (screen == "find") {
+        FindTestScreen(onBack = { screen = "dashboard" })
     } else if (screen == "edit" && editing != null) {
         MacroEditorScreen(
             macro = editing,
@@ -65,8 +65,8 @@ fun AppRoot() {
                 screen = "edit"
             },
             onOpenTest = { screen = "test" },
-            onOpenCapture = { screen = "capture" },
-            onOpenTargets = { screen = "targets" }
+            onOpenTargets = { screen = "targets" },
+            onOpenFind = { screen = "find" }
         )
     }
 }
