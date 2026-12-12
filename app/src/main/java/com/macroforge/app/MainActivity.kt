@@ -560,3 +560,20 @@ fun DashboardScreen(
                             Row(
                                 modifier = Modifier.padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertic
+ally
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(macro.name, style = MaterialTheme.typography.titleMedium)
+                                    Text("${macro.steps.size} steps")
+                                }
+                                TextButton(onClick = { onDelete(macro) }) {
+                                    Text("Delete")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
