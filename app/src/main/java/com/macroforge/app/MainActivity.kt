@@ -11,11 +11,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -53,6 +55,29 @@ object MacroStore {
     }
 }
 
+private val mainHandler = Handler(Looper.getMainLooper())
+
+fun runTapSequence(
+    service: MacroAccessibilityService,
+    x: Float,
+    y: Float,
+    times: Int,
+    intervalMs: Long,
+    onStatus: (String) -> Unit
+) {
+    fun step(i: Int) {
+        if (i > times) {
+            onStatus("Done: $times taps sent")
+            return
+        }
+        service.tap(x, y) { ok ->
+            onStatus(if (ok) "Tap $i of $times" else "Tap $i cancelled")
+            mainHandler.postDelayed({ step(i + 1) }, intervalMs)
+        }
+    }
+    step(1)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,10 +95,32 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+fun NumberField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onChange(it.filter { c -> c.isDigit() }) },
+        label = { Text(label) },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = modifier
+    )
+}
+
+@Composable
 fun TapTestScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val metrics = context.resources.displayMetrics
     var taps by remember { mutableStateOf(0) }
     var status by remember { mutableStateOf("Ready") }
+    var xText by remember { mutableStateOf((metrics.widthPixels / 2).toString()) }
+    var yText by remember { mutableStateOf((metrics.heightPixels * 78 / 100).toString()) }
+    var timesText by remember { mutableStateOf("5") }
+    var intervalText by remember { mutableStateOf("1000") }
     val enabled = MacroAccessibilityService.instance != null
 
     Box(
@@ -83,35 +130,49 @@ fun TapTestScreen(onBack: () -> Unit) {
     ) {
         Column(modifier = Modifier.align(Alignment.TopStart)) {
             Text("Tap test", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(8.dp))
             Text(if (enabled) "Accessibility service: ON" else "Accessibility service: OFF")
             Text("Status: $status")
             Spacer(Modifier.height(8.dp))
-            Button(onClick = {
-                val service = MacroAccessibilityService.instance
-                if (service == null) {
-                    status = "Service is off"
-                } else {
-                    status = "Tapping in 3 seconds..."
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        val m = context.resources.displayMetrics
-                        service.tap(m.widthPixels / 2f, m.heightPixels / 2f) { ok ->
-                            status = if (ok) "Tap sent" else "Tap cancelled"
-                        }
-                    }, 3000)
-                }
-            }) {
-                Text("Run test tap in 3s")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField("X", xText, { xText = it }, Modifier.weight(1f))
+                NumberField("Y", yText, { yText = it }, Modifier.weight(1f))
             }
-            TextButton(onClick = onBack) {
-                Text("Back")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField("Taps (max 30)", timesText, { timesText = it }, Modifier.weight(1f))
+                NumberField("Pause ms (min 500)", intervalText, { intervalText = it }, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = {
+                    val service = MacroAccessibilityService.instance
+                    val x = xText.toFloatOrNull()
+                    val y = yText.toFloatOrNull()
+                    val times = (timesText.toIntOrNull() ?: 1).coerceIn(1, 30)
+                    val interval = (intervalText.toLongOrNull() ?: 1000L).coerceAtLeast(500L)
+                    if (service == null) {
+                        status = "Service is off"
+                    } else if (x == null || y == null) {
+                        status = "Enter valid X and Y"
+                    } else {
+                        status = "Starting in 5 seconds..."
+                        mainHandler.postDelayed({
+                            runTapSequence(service, x, y, times, interval) { status = it }
+                        }, 5000)
+                    }
+                }) {
+                    Text("Start in 5s")
+                }
+                TextButton(onClick = onBack) {
+                    Text("Back")
+                }
             }
         }
 
         Box(
             modifier = Modifier
-                .align(Alignment.Center)
-                .size(200.dp)
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 32.dp)
+                .size(160.dp)
                 .background(MaterialTheme.colorScheme.primaryContainer)
                 .clickable { taps++ },
             contentAlignment = Alignment.Center
