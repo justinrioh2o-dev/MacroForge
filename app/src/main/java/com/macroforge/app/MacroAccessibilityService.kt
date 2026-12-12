@@ -22,8 +22,7 @@ class MacroAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    fun tap(x: Float, y: Float, durationMs: Long = 50, onResult: ((Boolean) -> Unit)? = null) {
-        val path = Path().apply { moveTo(x, y) }
+    private fun dispatch(path: Path, durationMs: Long, onResult: ((Boolean) -> Unit)?) {
         val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         dispatchGesture(gesture, object : GestureResultCallback() {
@@ -35,6 +34,26 @@ class MacroAccessibilityService : AccessibilityService() {
                 onResult?.invoke(false)
             }
         }, null)
+    }
+
+    fun tap(x: Float, y: Float, durationMs: Long = 50, onResult: ((Boolean) -> Unit)? = null) {
+        val path = Path().apply { moveTo(x, y) }
+        dispatch(path, durationMs, onResult)
+    }
+
+    fun swipe(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long,
+        onResult: ((Boolean) -> Unit)? = null
+    ) {
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        dispatch(path, durationMs, onResult)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
