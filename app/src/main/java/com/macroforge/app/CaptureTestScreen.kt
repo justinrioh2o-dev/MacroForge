@@ -25,6 +25,7 @@ fun CaptureTestScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var status by remember { mutableStateOf("Not started") }
     var shot by remember { mutableStateOf<Bitmap?>(null) }
+    val cvReady = remember { Vision.init() }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -56,6 +57,7 @@ fun CaptureTestScreen(onBack: () -> Unit) {
             )
             TextButton(onClick = onBack) { Text("Back") }
         }
+        Text("OpenCV: ${if (cvReady) "ready" else "failed to load"}")
         Text("Status: $status")
         Button(onClick = {
             val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
