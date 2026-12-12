@@ -35,6 +35,7 @@ fun FindTestScreen(onBack: () -> Unit) {
     var selected by remember { mutableStateOf<String?>(null) }
     var thresholdText by remember { mutableStateOf("85") }
     val targets = remember { TargetStore.list(context) }
+    val cvReady = remember { Vision.init() }
 
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -76,27 +77,35 @@ fun FindTestScreen(onBack: () -> Unit) {
                 shot = bmp
                 status = "Searching..."
                 Thread {
-                    val m = Vision.find(bmp, target)
-                    mainHandler.post {
-                        match = m
-                        if (m == null) {
-                            found = false
-                            status = "Target is bigger than the screen"
-                        } else if (m.score >= threshold) {
-                            found = true
-                            status = "Found at (${m.x}, ${m.y}), score ${"%.2f".format(m.score)}"
-                            if (tapIt) {
-                                val service = MacroAccessibilityService.instance
-                                if (service == null) {
-                                    status += ". Accessibility is off, so no tap."
-                                } else {
-                                    service.tap(m.x.toFloat(), m.y.toFloat())
-                                    status += ". Tapped."
+                    try {
+                        val m = Vision.find(bmp, target)
+                        mainHandler.post {
+                            match = m
+                            if (m == null) {
+                                found = false
+                                status = "Target is bigger than the screen"
+                            } else if (m.score >= threshold) {
+                                found = true
+                                status = "Found at (${m.x}, ${m.y}), score ${"%.2f".format(m.score)}"
+                                if (tapIt) {
+                                    val service = MacroAccessibilityService.instance
+                                    if (service == null) {
+                                        status += ". Accessibility is off, so no tap."
+                                    } else {
+                                        service.tap(m.x.toFloat(), m.y.toFloat())
+                                        status += ". Tapped."
+                                    }
                                 }
+                            } else {
+                                found = false
+                                status = "Not found. Best score ${"%.2f".format(m.score)} at (${m.x}, ${m.y})"
                             }
-                        } else {
+                        }
+                    } catch (e: Throwable) {
+                        mainHandler.post {
                             found = false
-                            status = "Not found. Best score ${"%.2f".format(m.score)} at (${m.x}, ${m.y})"
+                            match = null
+                            status = "Error: ${e.javaClass.simpleName} ${e.message ?: ""}"
                         }
                     }
                 }.start()
@@ -119,6 +128,7 @@ fun FindTestScreen(onBack: () -> Unit) {
             )
             TextButton(onClick = onBack) { Text("Back") }
         }
+        Text("OpenCV: ${if (cvReady) "ready" else "failed to load"}")
         Text("Status: $status")
 
         Text("Choose a target", style = MaterialTheme.typography.titleMedium)
