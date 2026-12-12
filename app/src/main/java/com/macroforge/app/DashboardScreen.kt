@@ -16,7 +16,8 @@ fun DashboardScreen(
     onAdd: () -> Unit,
     onDelete: (Macro) -> Unit,
     onOpen: (Macro) -> Unit,
-    onOpenTest: () -> Unit
+    onOpenTest: () -> Unit,
+    onOpenCapture: () -> Unit = {}
 ) {
     Scaffold(
         floatingActionButton = {
@@ -39,6 +40,9 @@ fun DashboardScreen(
                 )
                 TextButton(onClick = onOpenTest) {
                     Text("Tap test")
+                }
+                TextButton(onClick = onOpenCapture) {
+                    Text("Capture")
                 }
             }
             Spacer(Modifier.height(16.dp))
