@@ -5,12 +5,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +24,17 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Macro(val id: Long, val name: String, val steps: Int)
+data class Step(
+    val type: String,
+    val x: Int = 0,
+    val y: Int = 0,
+    val ms: Long = 0L
+) {
+    fun label(): String =
+        if (type == "tap") "Tap at ($x, $y)" else "Wait $ms ms"
+}
+
+data class Macro(val id: Long, val name: String, val steps: List<Step>)
 
 object MacroStore {
     private const val PREFS = "macroforge"
@@ -34,18 +46,37 @@ object MacroStore {
         val array = JSONArray(json)
         return (0 until array.length()).map { i ->
             val o = array.getJSONObject(i)
-            Macro(o.getLong("id"), o.getString("name"), o.getInt("steps"))
+            val stepsArray = o.optJSONArray("steps")
+            val steps = if (stepsArray == null) {
+                emptyList()
+            } else {
+                (0 until stepsArray.length()).map { j ->
+                    val s = stepsArray.getJSONObject(j)
+                    Step(s.getString("type"), s.optInt("x"), s.optInt("y"), s.optLong("ms"))
+                }
+            }
+            Macro(o.getLong("id"), o.getString("name"), steps)
         }
     }
 
     fun save(context: Context, macros: List<Macro>) {
         val array = JSONArray()
-        macros.forEach {
+        macros.forEach { macro ->
+            val stepsArray = JSONArray()
+            macro.steps.forEach { s ->
+                stepsArray.put(
+                    JSONObject()
+                        .put("type", s.type)
+                        .put("x", s.x)
+                        .put("y", s.y)
+                        .put("ms", s.ms)
+                )
+            }
             array.put(
                 JSONObject()
-                    .put("id", it.id)
-                    .put("name", it.name)
-                    .put("steps", it.steps)
+                    .put("id", macro.id)
+                    .put("name", macro.name)
+                    .put("steps", stepsArray)
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -56,6 +87,52 @@ object MacroStore {
 }
 
 private val mainHandler = Handler(Looper.getMainLooper())
+
+object MacroRunner {
+    @Volatile
+    var running = false
+    private var token = 0
+
+    fun run(
+        service: MacroAccessibilityService,
+        steps: List<Step>,
+        onStatus: (String) -> Unit,
+        onFinish: () -> Unit
+    ) {
+        running = true
+        token += 1
+        val myToken = token
+
+        fun next(i: Int) {
+            if (myToken != token) return
+            if (!running) {
+                onStatus("Stopped")
+                onFinish()
+                return
+            }
+            if (i >= steps.size) {
+                running = false
+                onStatus("Done: ${steps.size} steps")
+                onFinish()
+                return
+            }
+            val step = steps[i]
+            onStatus("Step ${i + 1} of ${steps.size}: ${step.label()}")
+            if (step.type == "tap") {
+                service.tap(step.x.toFloat(), step.y.toFloat()) {
+                    mainHandler.postDelayed({ next(i + 1) }, 300)
+                }
+            } else {
+                mainHandler.postDelayed({ next(i + 1) }, step.ms)
+            }
+        }
+        next(0)
+    }
+
+    fun stop() {
+        running = false
+    }
+}
 
 fun runTapSequence(
     service: MacroAccessibilityService,
@@ -83,14 +160,55 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                var showTest by remember { mutableStateOf(false) }
-                if (showTest) {
-                    TapTestScreen(onBack = { showTest = false })
-                } else {
-                    DashboardScreen(onOpenTest = { showTest = true })
-                }
+                AppRoot()
             }
         }
+    }
+}
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val macros = remember {
+        mutableStateListOf<Macro>().apply { addAll(MacroStore.load(context)) }
+    }
+    var screen by remember { mutableStateOf("dashboard") }
+    var editingId by remember { mutableStateOf(0L) }
+    val editing = macros.firstOrNull { it.id == editingId }
+
+    BackHandler(enabled = screen != "dashboard") { screen = "dashboard" }
+
+    if (screen == "test") {
+        TapTestScreen(onBack = { screen = "dashboard" })
+    } else if (screen == "edit" && editing != null) {
+        MacroEditorScreen(
+            macro = editing,
+            onChange = { updated ->
+                val idx = macros.indexOfFirst { it.id == updated.id }
+                if (idx >= 0) {
+                    macros[idx] = updated
+                    MacroStore.save(context, macros)
+                }
+            },
+            onBack = { screen = "dashboard" }
+        )
+    } else {
+        DashboardScreen(
+            macros = macros,
+            onAdd = {
+                macros.add(Macro(System.currentTimeMillis(), "Macro ${macros.size + 1}", emptyList()))
+                MacroStore.save(context, macros)
+            },
+            onDelete = { macro ->
+                macros.remove(macro)
+                MacroStore.save(context, macros)
+            },
+            onOpen = { macro ->
+                editingId = macro.id
+                screen = "edit"
+            },
+            onOpenTest = { screen = "test" }
+        )
     }
 }
 
@@ -109,6 +227,156 @@ fun NumberField(
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = modifier
     )
+}
+
+@Composable
+fun MacroEditorScreen(
+    macro: Macro,
+    onChange: (Macro) -> Unit,
+    onBack: () -> Unit
+) {
+    var status by remember { mutableStateOf("Ready") }
+    var isRunning by remember { mutableStateOf(false) }
+    var xText by remember { mutableStateOf("540") }
+    var yText by remember { mutableStateOf("1200") }
+    var waitText by remember { mutableStateOf("1000") }
+    val enabled = MacroAccessibilityService.instance != null
+
+    DisposableEffect(Unit) {
+        onDispose { MacroRunner.stop() }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Edit macro",
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onBack) { Text("Back") }
+            }
+        }
+        item {
+            OutlinedTextField(
+                value = macro.name,
+                onValueChange = { onChange(macro.copy(name = it)) },
+                label = { Text("Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        item {
+            Text(if (enabled) "Accessibility service: ON" else "Accessibility service: OFF")
+            Text("Status: $status")
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !isRunning,
+                    onClick = {
+                        val service = MacroAccessibilityService.instance
+                        if (service == null) {
+                            status = "Service is off"
+                        } else if (macro.steps.isEmpty()) {
+                            status = "Add some steps first"
+                        } else {
+                            isRunning = true
+                            status = "Starting in 5 seconds..."
+                            val steps = macro.steps
+                            mainHandler.postDelayed({
+                                if (isRunning) {
+                                    MacroRunner.run(
+                                        service,
+                                        steps,
+                                        { status = it },
+                                        { isRunning = false }
+                                    )
+                                }
+                            }, 5000)
+                        }
+                    }
+                ) { Text("Run in 5s") }
+                OutlinedButton(
+                    enabled = isRunning,
+                    onClick = {
+                        MacroRunner.stop()
+                        isRunning = false
+                        status = "Stopped"
+                    }
+                ) { Text("Stop") }
+            }
+        }
+        item {
+            Text("Steps (${macro.steps.size})", style = MaterialTheme.typography.titleMedium)
+        }
+        if (macro.steps.isEmpty()) {
+            item { Text("No steps yet. Add a tap or a wait below.") }
+        }
+        itemsIndexed(macro.steps) { index, step ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "${index + 1}. ${step.label()}",
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        onChange(
+                            macro.copy(
+                                steps = macro.steps.filterIndexed { i, _ -> i != index }
+                            )
+                        )
+                    }) { Text("Delete") }
+                }
+            }
+        }
+        item {
+            Text("Add a tap", style = MaterialTheme.typography.titleMedium)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NumberField("X", xText, { xText = it }, Modifier.weight(1f))
+                NumberField("Y", yText, { yText = it }, Modifier.weight(1f))
+            }
+            Button(onClick = {
+                val x = xText.toIntOrNull()
+                val y = yText.toIntOrNull()
+                if (x == null || y == null) {
+                    status = "Enter valid X and Y"
+                } else if (macro.steps.size >= 50) {
+                    status = "Maximum 50 steps"
+                } else {
+                    onChange(macro.copy(steps = macro.steps + Step("tap", x = x, y = y)))
+                }
+            }) { Text("Add tap") }
+        }
+        item {
+            Text("Add a wait", style = MaterialTheme.typography.titleMedium)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NumberField("Milliseconds (100-60000)", waitText, { waitText = it }, Modifier.weight(1f))
+                Button(onClick = {
+                    val ms = (waitText.toLongOrNull() ?: 1000L).coerceIn(100L, 60000L)
+                    if (macro.steps.size >= 50) {
+                        status = "Maximum 50 steps"
+                    } else {
+                        onChange(macro.copy(steps = macro.steps + Step("wait", ms = ms)))
+                    }
+                }) { Text("Add wait") }
+            }
+        }
+    }
 }
 
 @Composable
@@ -183,18 +451,16 @@ fun TapTestScreen(onBack: () -> Unit) {
 }
 
 @Composable
-fun DashboardScreen(onOpenTest: () -> Unit) {
-    val context = LocalContext.current
-    val macros = remember {
-        mutableStateListOf<Macro>().apply { addAll(MacroStore.load(context)) }
-    }
-
+fun DashboardScreen(
+    macros: List<Macro>,
+    onAdd: () -> Unit,
+    onDelete: (Macro) -> Unit,
+    onOpen: (Macro) -> Unit,
+    onOpenTest: () -> Unit
+) {
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                macros.add(Macro(System.currentTimeMillis(), "Macro ${macros.size + 1}", 0))
-                MacroStore.save(context, macros)
-            }) {
+            FloatingActionButton(onClick = onAdd) {
                 Text("+")
             }
         }
@@ -221,19 +487,20 @@ fun DashboardScreen(onOpenTest: () -> Unit) {
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(macros, key = { it.id }) { macro ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpen(macro) }
+                        ) {
                             Row(
                                 modifier = Modifier.padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(macro.name, style = MaterialTheme.typography.titleMedium)
-                                    Text("${macro.steps} steps")
+                                    Text("${macro.steps.size} steps")
                                 }
-                                TextButton(onClick = {
-                                    macros.remove(macro)
-                                    MacroStore.save(context, macros)
-                                }) {
+                                TextButton(onClick = { onDelete(macro) }) {
                                     Text("Delete")
                                 }
                             }
