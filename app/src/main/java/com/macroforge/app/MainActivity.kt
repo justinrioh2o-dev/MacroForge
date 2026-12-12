@@ -28,10 +28,16 @@ data class Step(
     val type: String,
     val x: Int = 0,
     val y: Int = 0,
+    val x2: Int = 0,
+    val y2: Int = 0,
     val ms: Long = 0L
 ) {
-    fun label(): String =
-        if (type == "tap") "Tap at ($x, $y)" else "Wait $ms ms"
+    fun label(): String = when (type) {
+        "tap" -> "Tap at ($x, $y)"
+        "hold" -> "Hold at ($x, $y) for $ms ms"
+        "swipe" -> "Swipe ($x, $y) to ($x2, $y2) in $ms ms"
+        else -> "Wait $ms ms"
+    }
 }
 
 data class Macro(val id: Long, val name: String, val steps: List<Step>)
@@ -52,7 +58,14 @@ object MacroStore {
             } else {
                 (0 until stepsArray.length()).map { j ->
                     val s = stepsArray.getJSONObject(j)
-                    Step(s.getString("type"), s.optInt("x"), s.optInt("y"), s.optLong("ms"))
+                    Step(
+                        s.getString("type"),
+                        s.optInt("x"),
+                        s.optInt("y"),
+                        s.optInt("x2"),
+                        s.optInt("y2"),
+                        s.optLong("ms")
+                    )
                 }
             }
             Macro(o.getLong("id"), o.getString("name"), steps)
@@ -69,6 +82,8 @@ object MacroStore {
                         .put("type", s.type)
                         .put("x", s.x)
                         .put("y", s.y)
+                        .put("x2", s.x2)
+                        .put("y2", s.y2)
                         .put("ms", s.ms)
                 )
             }
@@ -118,12 +133,23 @@ object MacroRunner {
             }
             val step = steps[i]
             onStatus("Step ${i + 1} of ${steps.size}: ${step.label()}")
-            if (step.type == "tap") {
-                service.tap(step.x.toFloat(), step.y.toFloat()) {
+            when (step.type) {
+                "tap" -> service.tap(step.x.toFloat(), step.y.toFloat()) {
                     mainHandler.postDelayed({ next(i + 1) }, 300)
                 }
-            } else {
-                mainHandler.postDelayed({ next(i + 1) }, step.ms)
+                "hold" -> service.tap(step.x.toFloat(), step.y.toFloat(), step.ms) {
+                    mainHandler.postDelayed({ next(i + 1) }, 300)
+                }
+                "swipe" -> service.swipe(
+                    step.x.toFloat(),
+                    step.y.toFloat(),
+                    step.x2.toFloat(),
+                    step.y2.toFloat(),
+                    step.ms
+                ) {
+                    mainHandler.postDelayed({ next(i + 1) }, 300)
+                }
+                else -> mainHandler.postDelayed({ next(i + 1) }, step.ms)
             }
         }
         next(0)
@@ -238,12 +264,23 @@ fun MacroEditorScreen(
     var status by remember { mutableStateOf("Ready") }
     var isRunning by remember { mutableStateOf(false) }
     var xText by remember { mutableStateOf("540") }
-    var yText by remember { mutableStateOf("1200") }
+    var yText by remember { mutableStateOf("1500") }
+    var x2Text by remember { mutableStateOf("540") }
+    var y2Text by remember { mutableStateOf("600") }
+    var durText by remember { mutableStateOf("800") }
     var waitText by remember { mutableStateOf("1000") }
     val enabled = MacroAccessibilityService.instance != null
 
     DisposableEffect(Unit) {
         onDispose { MacroRunner.stop() }
+    }
+
+    fun addStep(step: Step) {
+        if (macro.steps.size >= 50) {
+            status = "Maximum 50 steps"
+        } else {
+            onChange(macro.copy(steps = macro.steps + step))
+        }
     }
 
     LazyColumn(
@@ -316,7 +353,7 @@ fun MacroEditorScreen(
             Text("Steps (${macro.steps.size})", style = MaterialTheme.typography.titleMedium)
         }
         if (macro.steps.isEmpty()) {
-            item { Text("No steps yet. Add a tap or a wait below.") }
+            item { Text("No steps yet. Add a gesture or a wait below.") }
         }
         itemsIndexed(macro.steps) { index, step ->
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -339,25 +376,57 @@ fun MacroEditorScreen(
             }
         }
         item {
-            Text("Add a tap", style = MaterialTheme.typography.titleMedium)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            Text("Add a gesture", style = MaterialTheme.typography.titleMedium)
+            Text("Start point (used by tap, hold and swipe)")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 NumberField("X", xText, { xText = it }, Modifier.weight(1f))
                 NumberField("Y", yText, { yText = it }, Modifier.weight(1f))
+            }
+            Text("End point (swipe only)")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField("End X", x2Text, { x2Text = it }, Modifier.weight(1f))
+                NumberField("End Y", y2Text, { y2Text = it }, Modifier.weight(1f))
+            }
+            NumberField(
+                "Duration ms (hold 100-10000, swipe 100-5000)",
+                durText,
+                { durText = it },
+                Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    val x = xText.toIntOrNull()
+                    val y = yText.toIntOrNull()
+                    if (x == null || y == null) {
+                        status = "Enter valid X and Y"
+                    } else {
+                        addStep(Step("tap", x = x, y = y))
+                    }
+                }) { Text("Add tap") }
+                Button(onClick = {
+                    val x = xText.toIntOrNull()
+                    val y = yText.toIntOrNull()
+                    val ms = (durText.toLongOrNull() ?: 800L).coerceIn(100L, 10000L)
+                    if (x == null || y == null) {
+                        status = "Enter valid X and Y"
+                    } else {
+                        addStep(Step("hold", x = x, y = y, ms = ms))
+                    }
+                }) { Text("Add hold") }
             }
             Button(onClick = {
                 val x = xText.toIntOrNull()
                 val y = yText.toIntOrNull()
-                if (x == null || y == null) {
-                    status = "Enter valid X and Y"
-                } else if (macro.steps.size >= 50) {
-                    status = "Maximum 50 steps"
+                val x2 = x2Text.toIntOrNull()
+                val y2 = y2Text.toIntOrNull()
+                val ms = (durText.toLongOrNull() ?: 800L).coerceIn(100L, 5000L)
+                if (x == null || y == null || x2 == null || y2 == null) {
+                    status = "Enter valid start and end points"
                 } else {
-                    onChange(macro.copy(steps = macro.steps + Step("tap", x = x, y = y)))
+                    addStep(Step("swipe", x = x, y = y, x2 = x2, y2 = y2, ms = ms))
                 }
-            }) { Text("Add tap") }
+            }) { Text("Add swipe") }
         }
         item {
             Text("Add a wait", style = MaterialTheme.typography.titleMedium)
@@ -368,11 +437,7 @@ fun MacroEditorScreen(
                 NumberField("Milliseconds (100-60000)", waitText, { waitText = it }, Modifier.weight(1f))
                 Button(onClick = {
                     val ms = (waitText.toLongOrNull() ?: 1000L).coerceIn(100L, 60000L)
-                    if (macro.steps.size >= 50) {
-                        status = "Maximum 50 steps"
-                    } else {
-                        onChange(macro.copy(steps = macro.steps + Step("wait", ms = ms)))
-                    }
+                    addStep(Step("wait", ms = ms))
                 }) { Text("Add wait") }
             }
         }
@@ -494,20 +559,4 @@ fun DashboardScreen(
                         ) {
                             Row(
                                 modifier = Modifier.padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(macro.name, style = MaterialTheme.typography.titleMedium)
-                                    Text("${macro.steps.size} steps")
-                                }
-                                TextButton(onClick = { onDelete(macro) }) {
-                                    Text("Delete")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+                                verticalAlignment = Alignment.CenterVertic
