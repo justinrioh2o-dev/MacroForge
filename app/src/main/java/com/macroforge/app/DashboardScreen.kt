@@ -18,7 +18,8 @@ fun DashboardScreen(
     onOpen: (Macro) -> Unit,
     onOpenTest: () -> Unit,
     onOpenCapture: () -> Unit = {},
-    onOpenTargets: () -> Unit = {}
+    onOpenTargets: () -> Unit = {},
+    onOpenFind: () -> Unit = {}
 ) {
     Scaffold(
         floatingActionButton = {
@@ -36,8 +37,8 @@ fun DashboardScreen(
             Text("My Macros", style = MaterialTheme.typography.headlineMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = onOpenTest) { Text("Tap test") }
-                TextButton(onClick = onOpenCapture) { Text("Capture") }
                 TextButton(onClick = onOpenTargets) { Text("Targets") }
+                TextButton(onClick = onOpenFind) { Text("Find") }
             }
             Spacer(Modifier.height(8.dp))
             if (macros.isEmpty()) {
