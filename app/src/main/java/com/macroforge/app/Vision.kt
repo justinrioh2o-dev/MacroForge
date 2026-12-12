@@ -20,6 +20,7 @@ object Vision {
 
     // Returns the best match: x, y are the CENTER of the found area.
     fun find(screen: Bitmap, target: Bitmap): Match? {
+        if (!init()) throw IllegalStateException("OpenCV did not load")
         if (target.width > screen.width || target.height > screen.height) return null
         val screenMat = Mat()
         val targetMat = Mat()
