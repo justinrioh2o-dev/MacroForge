@@ -17,7 +17,8 @@ fun DashboardScreen(
     onDelete: (Macro) -> Unit,
     onOpen: (Macro) -> Unit,
     onOpenTest: () -> Unit,
-    onOpenCapture: () -> Unit = {}
+    onOpenCapture: () -> Unit = {},
+    onOpenTargets: () -> Unit = {}
 ) {
     Scaffold(
         floatingActionButton = {
@@ -32,20 +33,13 @@ fun DashboardScreen(
                 .padding(padding)
                 .padding(16.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "My Macros",
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onOpenTest) {
-                    Text("Tap test")
-                }
-                TextButton(onClick = onOpenCapture) {
-                    Text("Capture")
-                }
+            Text("My Macros", style = MaterialTheme.typography.headlineMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onOpenTest) { Text("Tap test") }
+                TextButton(onClick = onOpenCapture) { Text("Capture") }
+                TextButton(onClick = onOpenTargets) { Text("Targets") }
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(8.dp))
             if (macros.isEmpty()) {
                 Text("No macros yet. Tap + to add one.")
             } else {
