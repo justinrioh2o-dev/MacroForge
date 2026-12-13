@@ -1,5 +1,7 @@
 package com.macroforge.app
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 
@@ -9,56 +11,131 @@ object MacroRunner {
     @Volatile
     var running = false
     private var token = 0
+    private var appContext: Context? = null
+    private var service: MacroAccessibilityService? = null
+    private var steps: List<Step> = emptyList()
+    private var onStatus: (String) -> Unit = {}
+    private var onFinish: () -> Unit = {}
 
     fun run(
-        service: MacroAccessibilityService,
-        steps: List<Step>,
-        onStatus: (String) -> Unit,
-        onFinish: () -> Unit
+        context: Context,
+        accessibility: MacroAccessibilityService,
+        stepList: List<Step>,
+        status: (String) -> Unit,
+        finish: () -> Unit
     ) {
+        appContext = context.applicationContext
+        service = accessibility
+        steps = stepList
+        onStatus = status
+        onFinish = finish
         running = true
         token += 1
-        val myToken = token
-
-        fun next(i: Int) {
-            if (myToken != token) return
-            if (!running) {
-                onStatus("Stopped")
-                onFinish()
-                return
-            }
-            if (i >= steps.size) {
-                running = false
-                onStatus("Done: ${steps.size} steps")
-                onFinish()
-                return
-            }
-            val step = steps[i]
-            onStatus("Step ${i + 1} of ${steps.size}: ${step.label()}")
-            when (step.type) {
-                "tap" -> service.tap(step.x.toFloat(), step.y.toFloat()) {
-                    mainHandler.postDelayed({ next(i + 1) }, 300)
-                }
-                "hold" -> service.tap(step.x.toFloat(), step.y.toFloat(), step.ms) {
-                    mainHandler.postDelayed({ next(i + 1) }, 300)
-                }
-                "swipe" -> service.swipe(
-                    step.x.toFloat(),
-                    step.y.toFloat(),
-                    step.x2.toFloat(),
-                    step.y2.toFloat(),
-                    step.ms
-                ) {
-                    mainHandler.postDelayed({ next(i + 1) }, 300)
-                }
-                else -> mainHandler.postDelayed({ next(i + 1) }, step.ms)
-            }
-        }
-        next(0)
+        next(0, token)
     }
 
     fun stop() {
         running = false
+    }
+
+    private fun end(message: String) {
+        running = false
+        onStatus(message)
+        onFinish()
+    }
+
+    private fun next(i: Int, t: Int) {
+        if (t != token) return
+        if (!running) {
+            end("Stopped")
+            return
+        }
+        if (i >= steps.size) {
+            end("Done: ${steps.size} steps")
+            return
+        }
+        val s = service
+        if (s == null) {
+            end("Accessibility service is off")
+            return
+        }
+        val step = steps[i]
+        onStatus("Step ${i + 1} of ${steps.size}: ${step.label()}")
+        when (step.type) {
+            "tap" -> s.tap(step.x.toFloat(), step.y.toFloat()) {
+                mainHandler.postDelayed({ next(i + 1, t) }, 300)
+            }
+            "hold" -> s.tap(step.x.toFloat(), step.y.toFloat(), step.ms) {
+                mainHandler.postDelayed({ next(i + 1, t) }, 300)
+            }
+            "swipe" -> s.swipe(
+                step.x.toFloat(),
+                step.y.toFloat(),
+                step.x2.toFloat(),
+                step.y2.toFloat(),
+                step.ms
+            ) {
+                mainHandler.postDelayed({ next(i + 1, t) }, 300)
+            }
+            "findtap", "waitimg" -> {
+                val c = appContext
+                val target = if (c == null) null else TargetStore.load(c, step.target)
+                if (target == null) {
+                    end("Target '${step.target}' is missing")
+                } else {
+                    find(i, t, step, target, System.currentTimeMillis() + step.ms)
+                }
+            }
+            else -> mainHandler.postDelayed({ next(i + 1, t) }, step.ms)
+        }
+    }
+
+    private fun find(i: Int, t: Int, step: Step, target: Bitmap, deadline: Long) {
+        if (t != token) return
+        if (!running) {
+            end("Stopped")
+            return
+        }
+        val capture = ScreenCaptureService.instance
+        if (capture == null) {
+            end("Screen capture is not running. Start it first.")
+            return
+        }
+        val bmp = capture.capture()
+        Thread {
+            val m = try {
+                if (bmp == null) null else Vision.find(bmp, target)
+            } catch (e: Throwable) {
+                null
+            }
+            mainHandler.post {
+                if (t != token) return@post
+                if (!running) {
+                    end("Stopped")
+                    return@post
+                }
+                val found = m != null && m.score >= step.threshold / 100.0
+                if (found && m != null) {
+                    if (step.type == "findtap") {
+                        val s = service
+                        if (s == null) {
+                            end("Accessibility service is off")
+                        } else {
+                            onStatus("Found '${step.target}' (${"%.2f".format(m.score)}). Tapping.")
+                            s.tap(m.x.toFloat(), m.y.toFloat()) {
+                                mainHandler.postDelayed({ next(i + 1, t) }, 300)
+                            }
+                        }
+                    } else {
+                        next(i + 1, t)
+                    }
+                } else if (System.currentTimeMillis() >= deadline) {
+                    end("Timed out: '${step.target}' not found")
+                } else {
+                    mainHandler.postDelayed({ find(i, t, step, target, deadline) }, 500)
+                }
+            }
+        }.start()
     }
 }
 
