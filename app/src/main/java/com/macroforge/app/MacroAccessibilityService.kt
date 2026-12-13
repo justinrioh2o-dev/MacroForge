@@ -142,7 +142,9 @@ class MacroAccessibilityService : AccessibilityService() {
                     this@MacroAccessibilityService,
                     macro.steps,
                     { statusView.text = it },
-                    { }
+                    { },
+                    macro.repeat,
+                    macro.gapMs
                 )
             }
         }
