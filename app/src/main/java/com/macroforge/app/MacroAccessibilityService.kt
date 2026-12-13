@@ -126,29 +126,47 @@ class MacroAccessibilityService : AccessibilityService() {
             orientation = LinearLayout.HORIZONTAL
         }
 
+        var counting = false
+        var countToken = 0
+
         val play = makeButton("Play") {
             val id = FloatingPrefs.getId(this@MacroAccessibilityService)
             val macro = MacroStore.load(this@MacroAccessibilityService).firstOrNull { it.id == id }
-            if (MacroRunner.running) {
+            if (counting || MacroRunner.running) {
                 statusView.text = "Already running"
             } else if (macro == null) {
                 statusView.text = "Choose a macro with the Panel button in the app"
             } else if (macro.steps.isEmpty()) {
                 statusView.text = "That macro has no steps"
             } else {
-                statusView.text = "Playing '${macro.name}'"
-                MacroRunner.run(
-                    this@MacroAccessibilityService,
-                    this@MacroAccessibilityService,
-                    macro.steps,
-                    { statusView.text = it },
-                    { },
-                    macro.repeat,
-                    macro.gapMs
-                )
+                counting = true
+                countToken += 1
+                val myToken = countToken
+                fun tick(n: Int) {
+                    if (myToken != countToken) return
+                    if (n == 0) {
+                        counting = false
+                        statusView.text = "Playing '${macro.name}'"
+                        MacroRunner.run(
+                            this@MacroAccessibilityService,
+                            this@MacroAccessibilityService,
+                            macro.steps,
+                            { statusView.text = it },
+                            { },
+                            macro.repeat,
+                            macro.gapMs
+                        )
+                        return
+                    }
+                    statusView.text = "Starting in $n..."
+                    mainHandler.postDelayed({ tick(n - 1) }, 1000)
+                }
+                tick(3)
             }
         }
         val stop = makeButton("Stop") {
+            countToken += 1
+            counting = false
             MacroRunner.stop()
             statusView.text = "Stopped"
         }
