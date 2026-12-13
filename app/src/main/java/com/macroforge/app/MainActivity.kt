@@ -33,6 +33,12 @@ fun AppRoot() {
     var message by remember { mutableStateOf("") }
     val editing = macros.firstOrNull { it.id == editingId }
 
+    LaunchedEffect(MacroBus.version) {
+        macros.clear()
+        macros.addAll(MacroStore.load(context))
+        floatingId = FloatingPrefs.getId(context)
+    }
+
     LaunchedEffect(Unit) {
         while (true) {
             panelVisible = MacroAccessibilityService.instance?.isPanelShown() == true
