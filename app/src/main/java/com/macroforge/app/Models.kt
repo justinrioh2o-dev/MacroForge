@@ -10,12 +10,16 @@ data class Step(
     val y: Int = 0,
     val x2: Int = 0,
     val y2: Int = 0,
-    val ms: Long = 0L
+    val ms: Long = 0L,
+    val target: String = "",
+    val threshold: Int = 85
 ) {
     fun label(): String = when (type) {
         "tap" -> "Tap at ($x, $y)"
         "hold" -> "Hold at ($x, $y) for $ms ms"
         "swipe" -> "Swipe ($x, $y) to ($x2, $y2) in $ms ms"
+        "findtap" -> "Find '$target' and tap (up to ${ms / 1000}s, $threshold%)"
+        "waitimg" -> "Wait for '$target' (up to ${ms / 1000}s, $threshold%)"
         else -> "Wait $ms ms"
     }
 }
@@ -44,7 +48,9 @@ object MacroStore {
                         s.optInt("y"),
                         s.optInt("x2"),
                         s.optInt("y2"),
-                        s.optLong("ms")
+                        s.optLong("ms"),
+                        s.optString("target", ""),
+                        s.optInt("threshold", 85)
                     )
                 }
             }
@@ -65,6 +71,8 @@ object MacroStore {
                         .put("x2", s.x2)
                         .put("y2", s.y2)
                         .put("ms", s.ms)
+                        .put("target", s.target)
+                        .put("threshold", s.threshold)
                 )
             }
             array.put(
