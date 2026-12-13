@@ -32,6 +32,7 @@ class MacroAccessibilityService : AccessibilityService() {
     private var lastEndTime = 0L
     private var pictureCount = 0
     private var recPrefix = "rec"
+    private var injectUntil = 0L
     private var recordStatus: (String) -> Unit = {}
 
     override fun onServiceConnected() {
@@ -100,6 +101,7 @@ class MacroAccessibilityService : AccessibilityService() {
         recorded.clear()
         lastEndTime = 0L
         pictureCount = 0
+        injectUntil = 0L
         recPrefix = "rec" + (System.currentTimeMillis() % 1000000)
         recordStatus = onStatus
 
@@ -120,6 +122,9 @@ class MacroAccessibilityService : AccessibilityService() {
         var downTime = 0L
         var downFrame: Bitmap? = null
         view.setOnTouchListener { _, e ->
+            if (System.currentTimeMillis() < injectUntil) {
+                return@setOnTouchListener true
+            }
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX
@@ -231,6 +236,7 @@ class MacroAccessibilityService : AccessibilityService() {
         val v = overlay ?: return
         val p = overlayParams ?: return
         val wm = windowManager ?: return
+        injectUntil = System.currentTimeMillis() + 1500
         p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         try {
             wm.updateViewLayout(v, p)
@@ -238,6 +244,7 @@ class MacroAccessibilityService : AccessibilityService() {
             return
         }
         val restore: (Boolean) -> Unit = {
+            injectUntil = System.currentTimeMillis() + 120
             if (overlay === v) {
                 p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
                 try {
@@ -248,7 +255,7 @@ class MacroAccessibilityService : AccessibilityService() {
         }
         mainHandler.postDelayed({
             when (step.type) {
-                "tap" -> tap(step.x.toFloat(), step.y.toFloat(), 50, restore)
+                "tap" -> tap(step.x.toFloat(), step.y.toFloat(), 20, restore)
                 "hold" -> tap(step.x.toFloat(), step.y.toFloat(), step.ms, restore)
                 else -> swipe(
                     step.x.toFloat(),
@@ -259,7 +266,7 @@ class MacroAccessibilityService : AccessibilityService() {
                     restore
                 )
             }
-        }, 80)
+        }, 25)
     }
 
     private fun finishRecording(): String {
