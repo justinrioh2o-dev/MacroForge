@@ -7,7 +7,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 @Composable
 fun MacroEditorScreen(
@@ -15,6 +17,7 @@ fun MacroEditorScreen(
     onChange: (Macro) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var status by remember { mutableStateOf("Ready") }
     var isRunning by remember { mutableStateOf(false) }
     var xText by remember { mutableStateOf("540") }
@@ -23,7 +26,21 @@ fun MacroEditorScreen(
     var y2Text by remember { mutableStateOf("600") }
     var durText by remember { mutableStateOf("800") }
     var waitText by remember { mutableStateOf("1000") }
-    val enabled = MacroAccessibilityService.instance != null
+    var selectedTarget by remember { mutableStateOf<String?>(null) }
+    var thresholdText by remember { mutableStateOf("85") }
+    var timeoutText by remember { mutableStateOf("10") }
+    val targets = remember { TargetStore.list(context) }
+    val startCapture = rememberCaptureStarter { status = it }
+
+    var serviceOn by remember { mutableStateOf(MacroAccessibilityService.instance != null) }
+    var captureOn by remember { mutableStateOf(ScreenCaptureService.instance != null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            serviceOn = MacroAccessibilityService.instance != null
+            captureOn = ScreenCaptureService.instance != null
+            delay(500)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose { MacroRunner.stop() }
@@ -35,6 +52,17 @@ fun MacroEditorScreen(
         } else {
             onChange(macro.copy(steps = macro.steps + step))
         }
+    }
+
+    fun addImageStep(type: String) {
+        val t = selectedTarget
+        if (t == null) {
+            status = "Pick a target first"
+            return
+        }
+        val th = (thresholdText.toIntOrNull() ?: 85).coerceIn(50, 100)
+        val sec = (timeoutText.toLongOrNull() ?: 10L).coerceIn(1L, 120L)
+        addStep(Step(type, ms = sec * 1000, target = t, threshold = th))
     }
 
     LazyColumn(
@@ -63,8 +91,10 @@ fun MacroEditorScreen(
             )
         }
         item {
-            Text(if (enabled) "Accessibility service: ON" else "Accessibility service: OFF")
+            Text("Accessibility service: ${if (serviceOn) "ON" else "OFF"}")
+            Text("Screen capture: ${if (captureOn) "ON" else "OFF"}")
             Text("Status: $status")
+            OutlinedButton(onClick = startCapture) { Text("Start screen capture") }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -73,7 +103,7 @@ fun MacroEditorScreen(
                     onClick = {
                         val service = MacroAccessibilityService.instance
                         if (service == null) {
-                            status = "Service is off"
+                            status = "Accessibility service is off"
                         } else if (macro.steps.isEmpty()) {
                             status = "Add some steps first"
                         } else {
@@ -83,6 +113,7 @@ fun MacroEditorScreen(
                             mainHandler.postDelayed({
                                 if (isRunning) {
                                     MacroRunner.run(
+                                        context,
                                         service,
                                         steps,
                                         { status = it },
@@ -107,7 +138,7 @@ fun MacroEditorScreen(
             Text("Steps (${macro.steps.size})", style = MaterialTheme.typography.titleMedium)
         }
         if (macro.steps.isEmpty()) {
-            item { Text("No steps yet. Add a gesture or a wait below.") }
+            item { Text("No steps yet. Add a gesture, an image step or a wait below.") }
         }
         itemsIndexed(macro.steps) { index, step ->
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -181,6 +212,25 @@ fun MacroEditorScreen(
                     addStep(Step("swipe", x = x, y = y, x2 = x2, y2 = y2, ms = ms))
                 }
             }) { Text("Add swipe") }
+        }
+        item {
+            Text("Add an image step", style = MaterialTheme.typography.titleMedium)
+            if (targets.isEmpty()) {
+                Text("No targets yet. Save one in Targets first.")
+            }
+            targets.forEach { t ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = selectedTarget == t, onClick = { selectedTarget = t })
+                    Text(t)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField("Match % (50-100)", thresholdText, { thresholdText = it }, Modifier.weight(1f))
+                NumberField("Wait up to (seconds)", timeoutText, { timeoutText = it }, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { addImageStep("findtap") }) { Text("Add find and tap") }
+            Button(onClick = { addImageStep("waitimg") }) { Text("Add wait for image") }
         }
         item {
             Text("Add a wait", style = MaterialTheme.typography.titleMedium)
