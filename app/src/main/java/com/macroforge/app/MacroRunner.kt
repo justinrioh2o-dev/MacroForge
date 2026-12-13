@@ -16,19 +16,27 @@ object MacroRunner {
     private var steps: List<Step> = emptyList()
     private var onStatus: (String) -> Unit = {}
     private var onFinish: () -> Unit = {}
+    private var repeatCount = 1
+    private var gapMs = 500L
+    private var loopsDone = 0
 
     fun run(
         context: Context,
         accessibility: MacroAccessibilityService,
         stepList: List<Step>,
         status: (String) -> Unit,
-        finish: () -> Unit
+        finish: () -> Unit,
+        repeat: Int = 1,
+        gap: Long = 500L
     ) {
         appContext = context.applicationContext
         service = accessibility
         steps = stepList
         onStatus = status
         onFinish = finish
+        repeatCount = repeat
+        gapMs = gap
+        loopsDone = 0
         running = true
         token += 1
         next(0, token)
@@ -51,7 +59,14 @@ object MacroRunner {
             return
         }
         if (i >= steps.size) {
-            end("Done: ${steps.size} steps")
+            loopsDone += 1
+            if (repeatCount == 0 || loopsDone < repeatCount) {
+                mainHandler.postDelayed({ next(0, t) }, gapMs)
+            } else if (repeatCount == 1) {
+                end("Done: ${steps.size} steps")
+            } else {
+                end("Done: $loopsDone loops")
+            }
             return
         }
         val s = service
@@ -60,7 +75,14 @@ object MacroRunner {
             return
         }
         val step = steps[i]
-        onStatus("Step ${i + 1} of ${steps.size}: ${step.label()}")
+        val prefix = if (repeatCount == 1) {
+            ""
+        } else if (repeatCount == 0) {
+            "Loop ${loopsDone + 1} - "
+        } else {
+            "Loop ${loopsDone + 1}/$repeatCount - "
+        }
+        onStatus("${prefix}Step ${i + 1} of ${steps.size}: ${step.label()}")
         when (step.type) {
             "tap" -> s.tap(step.x.toFloat(), step.y.toFloat()) {
                 mainHandler.postDelayed({ next(i + 1, t) }, 300)
