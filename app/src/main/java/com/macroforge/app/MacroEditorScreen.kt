@@ -26,6 +26,8 @@ fun MacroEditorScreen(
     var y2Text by remember { mutableStateOf("600") }
     var durText by remember { mutableStateOf("800") }
     var waitText by remember { mutableStateOf("1000") }
+    var repeatText by remember { mutableStateOf(macro.repeat.toString()) }
+    var gapText by remember { mutableStateOf(macro.gapMs.toString()) }
     var selectedTarget by remember { mutableStateOf<String?>(null) }
     var thresholdText by remember { mutableStateOf("85") }
     var timeoutText by remember { mutableStateOf("10") }
@@ -97,6 +99,30 @@ fun MacroEditorScreen(
             OutlinedButton(onClick = startCapture) { Text("Start screen capture") }
         }
         item {
+            Text("Looping", style = MaterialTheme.typography.titleMedium)
+            Text("Repeat 0 keeps going until you press Stop.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumberField(
+                    "Repeat (0 = until Stop)",
+                    repeatText,
+                    {
+                        repeatText = it
+                        onChange(macro.copy(repeat = (it.toIntOrNull() ?: 1).coerceIn(0, 9999)))
+                    },
+                    Modifier.weight(1f)
+                )
+                NumberField(
+                    "Pause between loops (ms)",
+                    gapText,
+                    {
+                        gapText = it
+                        onChange(macro.copy(gapMs = (it.toLongOrNull() ?: 500L).coerceIn(100L, 600000L)))
+                    },
+                    Modifier.weight(1f)
+                )
+            }
+        }
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     enabled = !isRunning,
@@ -110,6 +136,8 @@ fun MacroEditorScreen(
                             isRunning = true
                             status = "Starting in 5 seconds..."
                             val steps = macro.steps
+                            val repeat = macro.repeat
+                            val gap = macro.gapMs
                             mainHandler.postDelayed({
                                 if (isRunning) {
                                     MacroRunner.run(
@@ -117,7 +145,9 @@ fun MacroEditorScreen(
                                         service,
                                         steps,
                                         { status = it },
-                                        { isRunning = false }
+                                        { isRunning = false },
+                                        repeat,
+                                        gap
                                     )
                                 }
                             }, 5000)
