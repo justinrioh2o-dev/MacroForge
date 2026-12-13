@@ -13,13 +13,17 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun DashboardScreen(
     macros: List<Macro>,
+    floatingId: Long,
+    panelVisible: Boolean,
+    message: String,
     onAdd: () -> Unit,
     onDelete: (Macro) -> Unit,
     onOpen: (Macro) -> Unit,
     onOpenTest: () -> Unit,
-    onOpenCapture: () -> Unit = {},
-    onOpenTargets: () -> Unit = {},
-    onOpenFind: () -> Unit = {}
+    onOpenTargets: () -> Unit,
+    onOpenFind: () -> Unit,
+    onSelectFloating: (Macro) -> Unit,
+    onTogglePanel: () -> Unit
 ) {
     Scaffold(
         floatingActionButton = {
@@ -40,6 +44,12 @@ fun DashboardScreen(
                 TextButton(onClick = onOpenTargets) { Text("Targets") }
                 TextButton(onClick = onOpenFind) { Text("Find") }
             }
+            OutlinedButton(onClick = onTogglePanel) {
+                Text(if (panelVisible) "Hide floating panel" else "Show floating panel")
+            }
+            if (message.isNotEmpty()) {
+                Text(message, style = MaterialTheme.typography.bodySmall)
+            }
             Spacer(Modifier.height(8.dp))
             if (macros.isEmpty()) {
                 Text("No macros yet. Tap + to add one.")
@@ -57,7 +67,16 @@ fun DashboardScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(macro.name, style = MaterialTheme.typography.titleMedium)
-                                    Text("${macro.steps.size} steps")
+                                    Text(
+                                        if (macro.id == floatingId) {
+                                            "${macro.steps.size} steps - on panel"
+                                        } else {
+                                            "${macro.steps.size} steps"
+                                        }
+                                    )
+                                }
+                                TextButton(onClick = { onSelectFloating(macro) }) {
+                                    Text("Panel")
                                 }
                                 TextButton(onClick = { onDelete(macro) }) {
                                     Text("Delete")
