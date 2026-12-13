@@ -24,7 +24,13 @@ data class Step(
     }
 }
 
-data class Macro(val id: Long, val name: String, val steps: List<Step>)
+data class Macro(
+    val id: Long,
+    val name: String,
+    val steps: List<Step>,
+    val repeat: Int = 1,
+    val gapMs: Long = 500L
+)
 
 object MacroStore {
     private const val PREFS = "macroforge"
@@ -54,7 +60,13 @@ object MacroStore {
                     )
                 }
             }
-            Macro(o.getLong("id"), o.getString("name"), steps)
+            Macro(
+                o.getLong("id"),
+                o.getString("name"),
+                steps,
+                o.optInt("repeat", 1),
+                o.optLong("gapMs", 500L)
+            )
         }
     }
 
@@ -80,6 +92,8 @@ object MacroStore {
                     .put("id", macro.id)
                     .put("name", macro.name)
                     .put("steps", stepsArray)
+                    .put("repeat", macro.repeat)
+                    .put("gapMs", macro.gapMs)
             )
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
