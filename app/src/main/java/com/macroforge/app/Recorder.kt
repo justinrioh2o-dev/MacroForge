@@ -189,16 +189,31 @@ class Recorder(private val service: MacroAccessibilityService) {
         val tx = if (slot.spot) g.x else -1
         val ty = if (slot.spot) g.y else -1
         slot.rule = when (g.type) {
-            "hold" -> c.copy(action = "hold", holdMs = g.ms, tapX = tx, tapY = ty)
+            "hold" -> c.copy(
+                action = "hold",
+                holdMs = g.ms,
+                tapX = tx,
+                tapY = ty,
+                recX = g.x,
+                recY = g.y
+            )
             "swipe" -> c.copy(
                 action = "swipe",
                 holdMs = g.ms,
                 dx = g.x2 - g.x,
                 dy = g.y2 - g.y,
                 tapX = tx,
-                tapY = ty
+                tapY = ty,
+                recX = g.x,
+                recY = g.y
             )
-            else -> c.copy(action = "tap", tapX = tx, tapY = ty)
+            else -> c.copy(
+                action = "tap",
+                tapX = tx,
+                tapY = ty,
+                recX = g.x,
+                recY = g.y
+            )
         }
     }
 
