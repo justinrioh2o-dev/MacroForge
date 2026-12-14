@@ -124,10 +124,14 @@ class MacroAccessibilityService : AccessibilityService() {
             setTextColor(Color.LTGRAY)
             textSize = 12f
             maxWidth = dp(260)
-            maxLines = 3
+            maxLines = 4
         }
         val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        val row3 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(6), 0, 0)
         }
@@ -151,9 +155,10 @@ class MacroAccessibilityService : AccessibilityService() {
         var autoCounting = false
         var autoToken = 0
         var recButton: Button? = null
-        var picButton: Button? = null
+        var autoRecButton: Button? = null
         var autoButton: Button? = null
         var orderButton: Button? = null
+        var spotButton: Button? = null
 
         fun busy(): Boolean =
             counting || recCounting || autoCounting ||
@@ -164,12 +169,12 @@ class MacroAccessibilityService : AccessibilityService() {
             orderButton?.text = if (s?.ordered == true) "In order" else "Any order"
         }
 
-        fun beginRecording(pictures: Boolean) {
+        fun beginRecording(auto: Boolean) {
             if (busy()) {
                 statusView.text = "Press Stop first"
                 return
             }
-            if (pictures && ScreenCaptureService.instance == null) {
+            if (auto && ScreenCaptureService.instance == null) {
                 statusView.text =
                     "Screen capture is OFF. Open a macro in the app and tap Start screen capture first."
                 return
@@ -181,17 +186,19 @@ class MacroAccessibilityService : AccessibilityService() {
                 if (myToken != recToken || panel == null) return
                 if (n == 0) {
                     recCounting = false
-                    val error = recorder.start(pictures) { statusView.text = it }
+                    val error = recorder.start(auto) { statusView.text = it }
                     if (error != null) {
                         statusView.text = error
                         return
                     }
-                    statusView.text = if (pictures) {
-                        "Pic Rec on. Tap the things you want it to find. Press Save when done."
-                    } else {
+                    statusView.text = if (!auto) {
                         "Rec on. Do your taps. Press Save when done."
+                    } else if (recorder.spotMode) {
+                        "Auto Rec (spot). Tap what to watch for (not pressed), then tap the spot to press. Press Save when done."
+                    } else {
+                        "Auto Rec on. Tap things you want it to find (pictures or text). Press Save when done."
                     }
-                    if (pictures) picButton?.text = "Save" else recButton?.text = "Save"
+                    if (auto) autoRecButton?.text = "Save" else recButton?.text = "Save"
                     try {
                         wm.removeView(root)
                         wm.addView(root, params)
@@ -253,7 +260,7 @@ class MacroAccessibilityService : AccessibilityService() {
             if (recorder.active) {
                 recorder.cancel()
                 recButton?.text = "Rec"
-                picButton?.text = "Pic Rec"
+                autoRecButton?.text = "Auto Rec"
                 statusView.text = "Recording discarded"
             } else {
                 MacroRunner.stop()
@@ -264,7 +271,7 @@ class MacroAccessibilityService : AccessibilityService() {
         val rec = makeButton("Rec") {
             if (recorder.active) {
                 if (recorder.pictureMode) {
-                    statusView.text = "Finish Pic Rec first (press its Save)"
+                    statusView.text = "Finish Auto Rec first (press its Save)"
                 } else {
                     statusView.text = recorder.finish()
                     recButton?.text = "Rec"
@@ -281,14 +288,17 @@ class MacroAccessibilityService : AccessibilityService() {
 
         val hide = makeButton("Hide") { hidePanel() }
 
-        val pic = makeButton("Pic Rec") {
+        val autoRec = makeButton("Auto Rec") {
             if (recorder.active) {
                 if (!recorder.pictureMode) {
                     statusView.text = "Finish Rec first (press its Save)"
                 } else {
-                    statusView.text = recorder.finish()
-                    picButton?.text = "Pic Rec"
-                    refreshOrderLabel()
+                    val message = recorder.finish()
+                    statusView.text = message
+                    if (!message.startsWith("Still reading")) {
+                        autoRecButton?.text = "Auto Rec"
+                        refreshOrderLabel()
+                    }
                 }
             } else if (recCounting) {
                 recToken += 1
@@ -298,7 +308,7 @@ class MacroAccessibilityService : AccessibilityService() {
                 beginRecording(true)
             }
         }
-        picButton = pic
+        autoRecButton = autoRec
 
         val auto = makeButton("Auto") {
             if (AutoRunner.running || autoCounting) {
@@ -312,7 +322,7 @@ class MacroAccessibilityService : AccessibilityService() {
             } else {
                 val set = AutoStore.active(me)
                 if (set == null || set.rules.isEmpty()) {
-                    statusView.text = "No Auto set yet. Use Pic Rec first."
+                    statusView.text = "No Auto set yet. Use Auto Rec first."
                 } else if (ScreenCaptureService.instance == null) {
                     statusView.text =
                         "Screen capture is OFF. Open a macro in the app and tap Start screen capture first."
@@ -345,15 +355,15 @@ class MacroAccessibilityService : AccessibilityService() {
         val order = makeButton("Any order") {
             val set = AutoStore.active(me)
             if (set == null) {
-                statusView.text = "No Auto set yet. Use Pic Rec first."
+                statusView.text = "No Auto set yet. Use Auto Rec first."
             } else {
                 val updated = set.copy(ordered = !set.ordered)
                 AutoStore.save(me, AutoStore.load(me).map { if (it.id == set.id) updated else it })
                 refreshOrderLabel()
                 statusView.text = if (updated.ordered) {
-                    "Auto: in order (picture 1, then 2, then 3...)"
+                    "Auto: in order (rule 1, then 2, then 3...)"
                 } else {
-                    "Auto: any order (whichever picture shows up)"
+                    "Auto: any order (whichever shows up)"
                 }
                 if (AutoRunner.running) {
                     statusView.text = statusView.text.toString() + ". Restart Auto to apply."
@@ -363,6 +373,21 @@ class MacroAccessibilityService : AccessibilityService() {
         orderButton = order
         refreshOrderLabel()
 
+        val spot = makeButton(if (recorder.spotMode) "Tap: a spot" else "Tap: on it") {
+            if (recorder.active || recCounting) {
+                statusView.text = "Change this before you start recording"
+            } else {
+                recorder.spotMode = !recorder.spotMode
+                spotButton?.text = if (recorder.spotMode) "Tap: a spot" else "Tap: on it"
+                statusView.text = if (recorder.spotMode) {
+                    "Spot mode: when you record, the first tap picks what to watch for (not pressed), the second tap picks the spot to press."
+                } else {
+                    "On-it mode: Auto taps the thing it finds."
+                }
+            }
+        }
+        spotButton = spot
+
         val gap = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -371,14 +396,16 @@ class MacroAccessibilityService : AccessibilityService() {
         row1.addView(stop, gap)
         row1.addView(rec, gap)
         row1.addView(hide)
-        row2.addView(pic, gap)
+        row2.addView(autoRec, gap)
         row2.addView(auto, gap)
         row2.addView(order)
+        row3.addView(spot)
 
         root.addView(title)
         root.addView(statusView)
         root.addView(row1)
         root.addView(row2)
+        root.addView(row3)
 
         var startX = 0
         var startY = 0
