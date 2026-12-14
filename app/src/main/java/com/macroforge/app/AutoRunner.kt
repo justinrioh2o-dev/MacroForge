@@ -19,36 +19,56 @@ object AutoRunner {
         val myToken = token
         running = true
         val targets: List<Bitmap?> = set.rules.map {
-            if (it.kind == "text") null else TargetStore.load(service, it.target)
+            if (it.kind == "image") TargetStore.load(service, it.target) else null
         }
+        val groupIds = set.rules.map { groupOf(it, set.ordered) }
+        val members: Map<Int, List<Int>> = set.rules.indices.groupBy { groupIds[it] }
+        val needsCapture = set.rules.any { it.kind != "button" }
 
         Thread {
-            var next = 0
             var actions = 0
             var scans = 0
             var message = ""
+            val pointer = HashMap<Int, Int>()
             val lastFired = LongArray(set.rules.size)
 
             while (running && myToken == token) {
                 val capture = ScreenCaptureService.instance
-                if (capture == null) {
+                if (capture == null && needsCapture) {
                     message = "Auto stopped: screen capture is off"
                     break
                 }
-                val frame = capture.capture()
-                if (frame != null && set.rules.isNotEmpty()) {
-                    var full: OcrResult? = null
-                    val order = if (set.ordered) listOf(next) else set.rules.indices.toList()
-                    for (i in order) {
-                        if (!running || myToken != token) break
-                        val rule = set.rules[i]
-                        if (System.currentTimeMillis() - lastFired[i] < set.cooldownMs) continue
+                val frame = capture?.capture()
 
-                        var fx = -1
-                        var fy = -1
-                        try {
-                            if (rule.kind == "text") {
-                                if (rule.text.isNotBlank()) {
+                // Any-order rules are always active. A sequence group only has its next rule active.
+                val candidates = mutableListOf<Int>()
+                for ((g, list) in members) {
+                    if (g == 0) {
+                        candidates.addAll(list)
+                    } else {
+                        candidates.add(list[(pointer[g] ?: 0) % list.size])
+                    }
+                }
+                candidates.sortWith(
+                    compareByDescending<Int> { set.rules[it].priority }.thenBy { it }
+                )
+
+                var full: OcrResult? = null
+                for (i in candidates) {
+                    if (!running || myToken != token) break
+                    val rule = set.rules[i]
+                    if (System.currentTimeMillis() - lastFired[i] < set.cooldownMs) continue
+
+                    var fx = -1
+                    var fy = -1
+                    try {
+                        when (rule.kind) {
+                            "button" -> {
+                                fx = rule.pressX()
+                                fy = rule.pressY()
+                            }
+                            "text" -> {
+                                if (frame != null && rule.text.isNotBlank()) {
                                     if (rule.local && rule.rw >= 8 && rule.rh >= 8) {
                                         val l = rule.rx.coerceIn(0, frame.width - 8)
                                         val t = rule.ry.coerceIn(0, frame.height - 8)
@@ -69,9 +89,10 @@ object AutoRunner {
                                         }
                                     }
                                 }
-                            } else {
+                            }
+                            else -> {
                                 val t = targets[i]
-                                if (t != null) {
+                                if (frame != null && t != null) {
                                     val m = Vision.find(frame, t, 0.5)
                                     if (m != null && m.score >= rule.threshold / 100.0) {
                                         fx = m.x
@@ -79,27 +100,34 @@ object AutoRunner {
                                     }
                                 }
                             }
-                        } catch (e: Throwable) {
-                            fx = -1
                         }
+                    } catch (e: Throwable) {
+                        fx = -1
+                    }
 
-                        if (fx >= 0) {
-                            val px = if (rule.tapX >= 0) rule.tapX else fx
-                            val py = if (rule.tapY >= 0) rule.tapY else fy
-                            perform(service, rule, px, py)
-                            lastFired[i] = System.currentTimeMillis()
-                            actions += 1
-                            if (set.ordered) next = (next + 1) % set.rules.size
-                            break
+                    if (fx >= 0 && fy >= 0) {
+                        val useSpot = rule.kind != "button"
+                        val px = if (useSpot && rule.tapX >= 0) rule.tapX else fx
+                        val py = if (useSpot && rule.tapY >= 0) rule.tapY else fy
+                        perform(service, rule, px, py)
+                        lastFired[i] = System.currentTimeMillis()
+                        actions += 1
+                        val g = groupIds[i]
+                        if (g != 0) {
+                            val size = members[g]?.size ?: 1
+                            pointer[g] = ((pointer[g] ?: 0) + 1) % size
                         }
+                        break
                     }
                 }
+
                 scans += 1
-                val line = if (set.ordered) {
-                    "Auto (in order): waiting for ${next + 1}/${set.rules.size}, $actions actions"
-                } else {
-                    "Auto (any order): $actions actions, $scans scans"
+                val seqParts = members.filterKeys { it != 0 }.map { (g, list) ->
+                    val name = if (g >= 100000) "all" else g.toString()
+                    "seq $name: next ${(pointer[g] ?: 0) % list.size + 1}/${list.size}"
                 }
+                val line = "Auto: $actions actions, $scans scans" +
+                    if (seqParts.isEmpty()) "" else " | " + seqParts.joinToString(", ")
                 mainHandler.post { if (myToken == token) status(line) }
                 try {
                     Thread.sleep(set.scanMs.coerceIn(100L, 5000L))
