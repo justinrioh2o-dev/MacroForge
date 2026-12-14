@@ -11,34 +11,46 @@ import kotlin.math.hypot
 
 class Recorder(private val service: MacroAccessibilityService) {
 
+    private class Slot(val spot: Boolean) {
+        var cond: AutoRule? = null
+        var condDone = false
+        var action: Step? = null
+        var rule: AutoRule? = null
+    }
+
     private var overlay: View? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     private var windowManager: WindowManager? = null
-    private var picMode = false
+    private var autoMode = false
     private val steps = mutableListOf<Step>()
-    private val rules = mutableListOf<AutoRule>()
+    private val slots = mutableListOf<Slot>()
+    private var waitingForSpot: Slot? = null
     private var lastEndTime = 0L
     private var pictureCount = 0
     private var prefix = "p"
     private var onStatus: (String) -> Unit = {}
 
+    // false = tap on the thing it finds, true = tap at a spot you choose
+    var spotMode = false
+
     val active: Boolean
         get() = overlay != null
 
     val pictureMode: Boolean
-        get() = picMode
+        get() = autoMode
 
     // Returns an error message, or null when recording started.
-    fun start(pictures: Boolean, status: (String) -> Unit): String? {
+    fun start(auto: Boolean, status: (String) -> Unit): String? {
         if (overlay != null) return "Already recording"
-        if (pictures && ScreenCaptureService.instance == null) {
+        if (auto && ScreenCaptureService.instance == null) {
             return "Screen capture is OFF. Open a macro in the app and tap Start screen capture first."
         }
         val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
-        picMode = pictures
+        autoMode = auto
         steps.clear()
-        rules.clear()
+        slots.clear()
+        waitingForSpot = null
         lastEndTime = 0L
         pictureCount = 0
         prefix = "p" + (System.currentTimeMillis() % 1000000)
@@ -68,7 +80,7 @@ class Recorder(private val service: MacroAccessibilityService) {
                     lastX = downX
                     lastY = downY
                     downTime = System.currentTimeMillis()
-                    downFrame = if (picMode) ScreenCaptureService.instance?.capture() else null
+                    downFrame = if (autoMode) ScreenCaptureService.instance?.capture() else null
                 }
                 MotionEvent.ACTION_MOVE -> {
                     lastX = e.rawX
@@ -113,7 +125,8 @@ class Recorder(private val service: MacroAccessibilityService) {
     fun cancel() {
         removeOverlay()
         steps.clear()
-        rules.clear()
+        slots.clear()
+        waitingForSpot = null
     }
 
     private fun savePicture(frame: Bitmap, cx: Int, cy: Int): String {
@@ -130,6 +143,124 @@ class Recorder(private val service: MacroAccessibilityService) {
         } catch (e: Exception) {
             ""
         }
+    }
+
+    // Looks at the area around the tap. Text under the finger gives a text rule,
+    // otherwise a picture is saved.
+    private fun detect(frame: Bitmap, x: Int, y: Int, done: (AutoRule?) -> Unit) {
+        Thread {
+            var textRule: AutoRule? = null
+            try {
+                val w = minOf(640, frame.width)
+                val h = minOf(320, frame.height)
+                val l = (x - w / 2).coerceIn(0, frame.width - w)
+                val t = (y - h / 2).coerceIn(0, frame.height - h)
+                val crop = Bitmap.createBitmap(frame, l, t, w, h)
+                val hit = Ocr.at(Ocr.read(crop), x - l, y - t)
+                if (hit != null) {
+                    val text = hit.text.trim()
+                    if (text.length >= 2 && text.any { it.isLetterOrDigit() }) {
+                        textRule = AutoRule(
+                            "",
+                            kind = "text",
+                            text = text,
+                            rx = (l + hit.box.left - 80).coerceAtLeast(0),
+                            ry = (t + hit.box.top - 50).coerceAtLeast(0),
+                            rw = hit.box.width() + 160,
+                            rh = hit.box.height() + 100
+                        )
+                    }
+                }
+            } catch (e: Throwable) {
+            }
+            mainHandler.post {
+                val rule = textRule ?: run {
+                    val name = savePicture(frame, x, y)
+                    if (name.isEmpty()) null else AutoRule(name)
+                }
+                done(rule)
+            }
+        }.start()
+    }
+
+    private fun tryBuild(slot: Slot) {
+        val c = slot.cond ?: return
+        val g = slot.action ?: return
+        val tx = if (slot.spot) g.x else -1
+        val ty = if (slot.spot) g.y else -1
+        slot.rule = when (g.type) {
+            "hold" -> c.copy(action = "hold", holdMs = g.ms, tapX = tx, tapY = ty)
+            "swipe" -> c.copy(
+                action = "swipe",
+                holdMs = g.ms,
+                dx = g.x2 - g.x,
+                dy = g.y2 - g.y,
+                tapX = tx,
+                tapY = ty
+            )
+            else -> c.copy(action = "tap", tapX = tx, tapY = ty)
+        }
+    }
+
+    private fun builtCount(): Int = slots.count { it.rule != null }
+
+    // Returns true when the gesture should also be pressed in the app.
+    private fun handleAuto(gesture: Step, frame: Bitmap?, x: Int, y: Int): Boolean {
+        val waiting = waitingForSpot
+        if (spotMode && waiting != null) {
+            waiting.action = gesture
+            waitingForSpot = null
+            tryBuild(waiting)
+            onStatus("Auto Rec: ${builtCount()} rules. Next: tap what to watch for.")
+            return true
+        }
+        if (slots.size >= 50) {
+            onStatus("Limit reached. Press Save.")
+            return !spotMode
+        }
+        if (frame == null) {
+            onStatus("No screen picture yet. Try that tap again.")
+            return !spotMode
+        }
+        val slot = Slot(spotMode)
+        slots.add(slot)
+        if (spotMode) {
+            waitingForSpot = slot
+        } else {
+            slot.action = gesture
+        }
+        detect(frame, x, y) { cond ->
+            slot.cond = cond
+            slot.condDone = true
+            tryBuild(slot)
+            if (cond == null) {
+                onStatus("Could not save that one. Try again.")
+            } else {
+                val what = if (cond.kind == "text") "text '${cond.text}'" else "a picture"
+                val next = if (slot.spot && slot.action == null) " Now tap the spot to press." else ""
+                onStatus("Saved $what (${builtCount()} rules).$next")
+            }
+        }
+        if (spotMode) {
+            onStatus("Reading what you tapped. Now tap the spot to press.")
+        }
+        return !spotMode
+    }
+
+    private fun handleMacro(gesture: Step, startMs: Long, endMs: Long) {
+        if (steps.size >= 95) {
+            onStatus("Step limit reached. Press Save.")
+            return
+        }
+        if (lastEndTime != 0L) {
+            val wait = (startMs - lastEndTime) - 350
+            if (wait >= 100) {
+                steps.add(Step("wait", ms = wait.coerceAtMost(60000L)))
+            }
+        }
+        steps.add(gesture)
+        lastEndTime = endMs
+        onStatus("Rec: ${steps.size} steps")
     }
 
     private fun finishGesture(
@@ -159,44 +290,13 @@ class Recorder(private val service: MacroAccessibilityService) {
                 ms = dur.coerceIn(100L, 5000L)
             )
         }
-
-        if (picMode) {
-            val pic = if (frame != null) savePicture(frame, x1.toInt(), y1.toInt()) else ""
-            if (pic.isEmpty()) {
-                onStatus("No picture saved. Try that tap again.")
-            } else if (rules.size >= 50) {
-                onStatus("Limit reached. Press Save.")
-            } else {
-                val rule = when (gesture.type) {
-                    "tap" -> AutoRule(pic, "tap")
-                    "hold" -> AutoRule(pic, "hold", gesture.ms)
-                    else -> AutoRule(
-                        pic,
-                        "swipe",
-                        gesture.ms,
-                        gesture.x2 - gesture.x,
-                        gesture.y2 - gesture.y
-                    )
-                }
-                rules.add(rule)
-                onStatus("Pic Rec: ${rules.size} pictures")
-            }
+        val press = if (autoMode) {
+            handleAuto(gesture, frame, x1.toInt(), y1.toInt())
         } else {
-            if (steps.size >= 95) {
-                onStatus("Step limit reached. Press Save.")
-            } else {
-                if (lastEndTime != 0L) {
-                    val wait = (startMs - lastEndTime) - 350
-                    if (wait >= 100) {
-                        steps.add(Step("wait", ms = wait.coerceAtMost(60000L)))
-                    }
-                }
-                steps.add(gesture)
-                lastEndTime = endMs
-                onStatus("Rec: ${steps.size} steps")
-            }
+            handleMacro(gesture, startMs, endMs)
+            true
         }
-        replay(gesture)
+        if (press) replay(gesture)
     }
 
     // Lets the gesture pass through to the app under the red layer.
@@ -236,21 +336,29 @@ class Recorder(private val service: MacroAccessibilityService) {
     }
 
     fun finish(): String {
-        val pictures = picMode
-        removeOverlay()
-        if (pictures) {
+        if (autoMode) {
+            if (slots.any { !it.condDone }) {
+                return "Still reading your last tap. Press Save again in a second."
+            }
+            removeOverlay()
+            val rules = slots.mapNotNull { it.rule }
+            val dropped = slots.size - rules.size
+            slots.clear()
+            waitingForSpot = null
             if (rules.isEmpty()) return "Nothing was recorded"
             val sets = AutoStore.load(service).toMutableList()
             val id = System.currentTimeMillis()
             val name = "Auto ${sets.size + 1}"
-            val count = rules.size
-            sets.add(AutoSet(id, name, rules.toList()))
+            sets.add(AutoSet(id, name, rules))
             AutoStore.save(service, sets)
             AutoStore.setActive(service, id)
-            rules.clear()
             MacroBus.version += 1
-            return "Saved '$name' ($count pictures). Press Auto to start it."
+            val textCount = rules.count { it.kind == "text" }
+            val picCount = rules.size - textCount
+            val note = if (dropped > 0) " ($dropped unfinished dropped)" else ""
+            return "Saved '$name': ${rules.size} rules ($textCount text, $picCount picture)$note. Press Auto to start."
         }
+        removeOverlay()
         if (steps.isEmpty()) return "Nothing was recorded"
         val macros = MacroStore.load(service).toMutableList()
         val id = System.currentTimeMillis()
