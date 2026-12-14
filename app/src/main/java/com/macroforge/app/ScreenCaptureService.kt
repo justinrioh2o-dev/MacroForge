@@ -34,10 +34,19 @@ class ScreenCaptureService : Service() {
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var lastFrame: Bitmap? = null
+    private var dpi = 320
     var width = 0
     var height = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    @Suppress("DEPRECATION")
+    private fun realMetrics(): DisplayMetrics {
+        val metrics = DisplayMetrics()
+        val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        windowManager.defaultDisplay.getRealMetrics(metrics)
+        return metrics
+    }
 
     @Suppress("DEPRECATION")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -58,11 +67,10 @@ class ScreenCaptureService : Service() {
             }
         }, Handler(Looper.getMainLooper()))
 
-        val metrics = DisplayMetrics()
-        val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        windowManager.defaultDisplay.getRealMetrics(metrics)
+        val metrics = realMetrics()
         width = metrics.widthPixels
         height = metrics.heightPixels
+        dpi = metrics.densityDpi
 
         val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         reader = imageReader
@@ -70,7 +78,7 @@ class ScreenCaptureService : Service() {
             "MacroForgeCapture",
             width,
             height,
-            metrics.densityDpi,
+            dpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader.surface,
             null,
@@ -98,19 +106,41 @@ class ScreenCaptureService : Service() {
         }
     }
 
+    // When the phone is turned sideways (or back), the capture is resized to match.
+    private fun refreshSize() {
+        val vd = display ?: return
+        val metrics = realMetrics()
+        if (metrics.widthPixels == width && metrics.heightPixels == height) return
+        width = metrics.widthPixels
+        height = metrics.heightPixels
+        val newReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        vd.resize(width, height, dpi)
+        vd.surface = newReader.surface
+        reader?.close()
+        reader = newReader
+        lastFrame = null
+    }
+
+    @Synchronized
     fun capture(): Bitmap? {
+        try {
+            refreshSize()
+        } catch (e: Exception) {
+        }
         val image = reader?.acquireLatestImage()
         if (image != null) {
             try {
+                val iw = image.width
+                val ih = image.height
                 val plane = image.planes[0]
-                val rowPadding = plane.rowStride - plane.pixelStride * width
+                val rowPadding = plane.rowStride - plane.pixelStride * iw
                 val padded = Bitmap.createBitmap(
-                    width + rowPadding / plane.pixelStride,
-                    height,
+                    iw + rowPadding / plane.pixelStride,
+                    ih,
                     Bitmap.Config.ARGB_8888
                 )
                 padded.copyPixelsFromBuffer(plane.buffer)
-                lastFrame = Bitmap.createBitmap(padded, 0, 0, width, height)
+                lastFrame = Bitmap.createBitmap(padded, 0, 0, iw, ih)
             } finally {
                 image.close()
             }
@@ -118,6 +148,7 @@ class ScreenCaptureService : Service() {
         return lastFrame
     }
 
+    @Synchronized
     fun release() {
         val p = projection
         projection = null
