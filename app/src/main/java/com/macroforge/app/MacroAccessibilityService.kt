@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -16,7 +15,6 @@ import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.math.hypot
 
 class MacroAccessibilityService : AccessibilityService() {
 
@@ -26,13 +24,7 @@ class MacroAccessibilityService : AccessibilityService() {
 
     private var panel: View? = null
     private var windowManager: WindowManager? = null
-    private var overlay: View? = null
-    private var overlayParams: WindowManager.LayoutParams? = null
-    private val recorded = mutableListOf<Step>()
-    private var lastEndTime = 0L
-    private var pictureCount = 0
-    private var recPrefix = "rec"
-    private var recordStatus: (String) -> Unit = {}
+    private val recorder = Recorder(this)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -79,219 +71,11 @@ class MacroAccessibilityService : AccessibilityService() {
         dispatch(path, durationMs, onResult)
     }
 
-    // ---------- Recording ----------
-
-    private fun cancelRecording() {
-        val v = overlay
-        if (v != null) {
-            try {
-                windowManager?.removeView(v)
-            } catch (e: Exception) {
-            }
-        }
-        overlay = null
-        overlayParams = null
-        recorded.clear()
-    }
-
-    private fun startRecording(onStatus: (String) -> Unit) {
-        if (overlay != null) return
-        val wm = windowManager ?: return
-        recorded.clear()
-        lastEndTime = 0L
-        pictureCount = 0
-        recPrefix = "rec" + (System.currentTimeMillis() % 1000000)
-        recordStatus = onStatus
-
-        val view = View(this)
-        view.setBackgroundColor(Color.argb(28, 255, 0, 0))
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        )
-
-        var downX = 0f
-        var downY = 0f
-        var lastX = 0f
-        var lastY = 0f
-        var downTime = 0L
-        var downFrame: Bitmap? = null
-        view.setOnTouchListener { _, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX
-                    downY = e.rawY
-                    lastX = downX
-                    lastY = downY
-                    downTime = System.currentTimeMillis()
-                    downFrame = ScreenCaptureService.instance?.capture()
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    lastX = e.rawX
-                    lastY = e.rawY
-                }
-                MotionEvent.ACTION_UP -> {
-                    lastX = e.rawX
-                    lastY = e.rawY
-                    finishGesture(
-                        downX,
-                        downY,
-                        lastX,
-                        lastY,
-                        downTime,
-                        System.currentTimeMillis(),
-                        downFrame
-                    )
-                    downFrame = null
-                }
-            }
-            true
-        }
-
-        wm.addView(view, params)
-        overlay = view
-        overlayParams = params
-    }
-
-    private fun savePicture(frame: Bitmap, cx: Int, cy: Int): String {
-        val size = 160
-        if (frame.width < size || frame.height < size) return ""
-        val left = (cx - size / 2).coerceIn(0, frame.width - size)
-        val top = (cy - size / 2).coerceIn(0, frame.height - size)
-        return try {
-            val crop = Bitmap.createBitmap(frame, left, top, size, size)
-            pictureCount += 1
-            val name = "${recPrefix}_$pictureCount"
-            Thread { TargetStore.save(this@MacroAccessibilityService, name, crop) }.start()
-            name
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
-    private fun finishGesture(
-        x1: Float,
-        y1: Float,
-        x2: Float,
-        y2: Float,
-        startMs: Long,
-        endMs: Long,
-        frame: Bitmap?
-    ) {
-        val full = recorded.size >= 95
-        val dur = endMs - startMs
-        val dist = hypot(x2 - x1, y2 - y1)
-        if (!full && lastEndTime != 0L) {
-            val wait = (startMs - lastEndTime) - 350
-            if (wait >= 100) {
-                recorded.add(Step("wait", ms = wait.coerceAtMost(60000L)))
-            }
-        }
-        var pic = ""
-        if (!full && dist < 40f && frame != null) {
-            pic = savePicture(frame, x1.toInt(), y1.toInt())
-        }
-        val step = if (dist < 40f) {
-            if (dur < 500) {
-                Step("tap", x = x1.toInt(), y = y1.toInt(), target = pic)
-            } else {
-                Step(
-                    "hold",
-                    x = x1.toInt(),
-                    y = y1.toInt(),
-                    ms = dur.coerceIn(100L, 10000L),
-                    target = pic
-                )
-            }
-        } else {
-            Step(
-                "swipe",
-                x = x1.toInt(),
-                y = y1.toInt(),
-                x2 = x2.toInt(),
-                y2 = y2.toInt(),
-                ms = dur.coerceIn(100L, 5000L)
-            )
-        }
-        if (full) {
-            recordStatus("Step limit reached. Press Save.")
-        } else {
-            recorded.add(step)
-            lastEndTime = endMs
-            recordStatus("Recording: ${recorded.size} steps, $pictureCount pictures")
-        }
-        replay(step)
-    }
-
-    // Lets the gesture pass through to the app under the red layer.
-    private fun replay(step: Step) {
-        val v = overlay ?: return
-        val p = overlayParams ?: return
-        val wm = windowManager ?: return
-        p.flags = p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        try {
-            wm.updateViewLayout(v, p)
-        } catch (e: Exception) {
-            return
-        }
-        val restore: (Boolean) -> Unit = {
-            if (overlay === v) {
-                p.flags = p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-                try {
-                    wm.updateViewLayout(v, p)
-                } catch (e: Exception) {
-                }
-            }
-        }
-        mainHandler.postDelayed({
-            when (step.type) {
-                "tap" -> tap(step.x.toFloat(), step.y.toFloat(), 50, restore)
-                "hold" -> tap(step.x.toFloat(), step.y.toFloat(), step.ms, restore)
-                else -> swipe(
-                    step.x.toFloat(),
-                    step.y.toFloat(),
-                    step.x2.toFloat(),
-                    step.y2.toFloat(),
-                    step.ms,
-                    restore
-                )
-            }
-        }, 80)
-    }
-
-    private fun finishRecording(): String {
-        val v = overlay
-        if (v != null) {
-            try {
-                windowManager?.removeView(v)
-            } catch (e: Exception) {
-            }
-        }
-        overlay = null
-        overlayParams = null
-        if (recorded.isEmpty()) return "Nothing was recorded"
-        val macros = MacroStore.load(this).toMutableList()
-        val id = System.currentTimeMillis()
-        val name = "Recording ${macros.size + 1}"
-        val count = recorded.size
-        val pics = pictureCount
-        macros.add(Macro(id, name, recorded.toList()))
-        MacroStore.save(this, macros)
-        FloatingPrefs.setId(this, id)
-        MacroBus.version += 1
-        recorded.clear()
-        return "Saved '$name' ($count steps, $pics pictures). Press Play to run it."
-    }
-
-    // ---------- Floating panel ----------
-
     fun isPanelShown(): Boolean = panel != null
 
     fun hidePanel() {
-        cancelRecording()
+        recorder.cancel()
+        AutoRunner.stop()
         val p = panel ?: return
         try {
             windowManager?.removeView(p)
@@ -323,6 +107,7 @@ class MacroAccessibilityService : AccessibilityService() {
         windowManager = wm
         val d = resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
+        val me = this@MacroAccessibilityService
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -338,11 +123,13 @@ class MacroAccessibilityService : AccessibilityService() {
             text = "Ready"
             setTextColor(Color.LTGRAY)
             textSize = 12f
-            maxWidth = dp(230)
+            maxWidth = dp(260)
             maxLines = 3
         }
-        val row = LinearLayout(this).apply {
+        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, 0)
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -361,15 +148,68 @@ class MacroAccessibilityService : AccessibilityService() {
         var countToken = 0
         var recCounting = false
         var recToken = 0
+        var autoCounting = false
+        var autoToken = 0
         var recButton: Button? = null
+        var picButton: Button? = null
+        var autoButton: Button? = null
+        var orderButton: Button? = null
+
+        fun busy(): Boolean =
+            counting || recCounting || autoCounting ||
+                MacroRunner.running || AutoRunner.running || recorder.active
+
+        fun refreshOrderLabel() {
+            val s = AutoStore.active(me)
+            orderButton?.text = if (s?.ordered == true) "In order" else "Any order"
+        }
+
+        fun beginRecording(pictures: Boolean) {
+            if (busy()) {
+                statusView.text = "Press Stop first"
+                return
+            }
+            if (pictures && ScreenCaptureService.instance == null) {
+                statusView.text =
+                    "Screen capture is OFF. Open a macro in the app and tap Start screen capture first."
+                return
+            }
+            recCounting = true
+            recToken += 1
+            val myToken = recToken
+            fun tick(n: Int) {
+                if (myToken != recToken || panel == null) return
+                if (n == 0) {
+                    recCounting = false
+                    val error = recorder.start(pictures) { statusView.text = it }
+                    if (error != null) {
+                        statusView.text = error
+                        return
+                    }
+                    statusView.text = if (pictures) {
+                        "Pic Rec on. Tap the things you want it to find. Press Save when done."
+                    } else {
+                        "Rec on. Do your taps. Press Save when done."
+                    }
+                    if (pictures) picButton?.text = "Save" else recButton?.text = "Save"
+                    try {
+                        wm.removeView(root)
+                        wm.addView(root, params)
+                    } catch (e: Exception) {
+                    }
+                    return
+                }
+                statusView.text = "Recording starts in $n..."
+                mainHandler.postDelayed({ tick(n - 1) }, 1000)
+            }
+            tick(3)
+        }
 
         val play = makeButton("Play") {
-            val id = FloatingPrefs.getId(this@MacroAccessibilityService)
-            val macro = MacroStore.load(this@MacroAccessibilityService).firstOrNull { it.id == id }
-            if (overlay != null || recCounting) {
-                statusView.text = "Finish recording first"
-            } else if (counting || MacroRunner.running) {
-                statusView.text = "Already running"
+            val id = FloatingPrefs.getId(me)
+            val macro = MacroStore.load(me).firstOrNull { it.id == id }
+            if (busy()) {
+                statusView.text = "Press Stop first"
             } else if (macro == null) {
                 statusView.text = "Choose a macro with the Panel button in the app"
             } else if (macro.steps.isEmpty()) {
@@ -384,8 +224,8 @@ class MacroAccessibilityService : AccessibilityService() {
                         counting = false
                         statusView.text = "Playing '${macro.name}'"
                         MacroRunner.run(
-                            this@MacroAccessibilityService,
-                            this@MacroAccessibilityService,
+                            me,
+                            me,
                             macro.steps,
                             { statusView.text = it },
                             { },
@@ -400,73 +240,145 @@ class MacroAccessibilityService : AccessibilityService() {
                 tick(3)
             }
         }
+
         val stop = makeButton("Stop") {
             countToken += 1
             counting = false
             recToken += 1
             recCounting = false
-            if (overlay != null) {
-                cancelRecording()
+            autoToken += 1
+            autoCounting = false
+            AutoRunner.stop()
+            autoButton?.text = "Auto"
+            if (recorder.active) {
+                recorder.cancel()
                 recButton?.text = "Rec"
+                picButton?.text = "Pic Rec"
                 statusView.text = "Recording discarded"
             } else {
                 MacroRunner.stop()
                 statusView.text = "Stopped"
             }
         }
+
         val rec = makeButton("Rec") {
-            if (overlay != null) {
-                statusView.text = finishRecording()
-                recButton?.text = "Rec"
+            if (recorder.active) {
+                if (recorder.pictureMode) {
+                    statusView.text = "Finish Pic Rec first (press its Save)"
+                } else {
+                    statusView.text = recorder.finish()
+                    recButton?.text = "Rec"
+                }
             } else if (recCounting) {
                 recToken += 1
                 recCounting = false
                 statusView.text = "Recording cancelled"
-            } else if (counting || MacroRunner.running) {
-                statusView.text = "Stop the running macro first"
             } else {
-                recCounting = true
-                recToken += 1
-                val myToken = recToken
-                fun tick(n: Int) {
-                    if (myToken != recToken || panel == null) return
-                    if (n == 0) {
-                        recCounting = false
-                        startRecording { statusView.text = it }
-                        statusView.text = if (ScreenCaptureService.instance != null) {
-                            "Recording with pictures. Press Save when done."
-                        } else {
-                            "Recording taps only (screen capture is off). Press Save when done."
-                        }
-                        recButton?.text = "Save"
-                        try {
-                            wm.removeView(root)
-                            wm.addView(root, params)
-                        } catch (e: Exception) {
-                        }
-                        return
-                    }
-                    statusView.text = "Recording starts in $n..."
-                    mainHandler.postDelayed({ tick(n - 1) }, 1000)
-                }
-                tick(3)
+                beginRecording(false)
             }
         }
         recButton = rec
+
         val hide = makeButton("Hide") { hidePanel() }
+
+        val pic = makeButton("Pic Rec") {
+            if (recorder.active) {
+                if (!recorder.pictureMode) {
+                    statusView.text = "Finish Rec first (press its Save)"
+                } else {
+                    statusView.text = recorder.finish()
+                    picButton?.text = "Pic Rec"
+                    refreshOrderLabel()
+                }
+            } else if (recCounting) {
+                recToken += 1
+                recCounting = false
+                statusView.text = "Recording cancelled"
+            } else {
+                beginRecording(true)
+            }
+        }
+        picButton = pic
+
+        val auto = makeButton("Auto") {
+            if (AutoRunner.running || autoCounting) {
+                autoToken += 1
+                autoCounting = false
+                AutoRunner.stop()
+                autoButton?.text = "Auto"
+                statusView.text = "Auto stopped"
+            } else if (busy()) {
+                statusView.text = "Press Stop first"
+            } else {
+                val set = AutoStore.active(me)
+                if (set == null || set.rules.isEmpty()) {
+                    statusView.text = "No Auto set yet. Use Pic Rec first."
+                } else if (ScreenCaptureService.instance == null) {
+                    statusView.text =
+                        "Screen capture is OFF. Open a macro in the app and tap Start screen capture first."
+                } else {
+                    autoCounting = true
+                    autoToken += 1
+                    val myToken = autoToken
+                    autoButton?.text = "Auto off"
+                    fun tick(n: Int) {
+                        if (myToken != autoToken) return
+                        if (n == 0) {
+                            autoCounting = false
+                            AutoRunner.start(
+                                me,
+                                set,
+                                { statusView.text = it },
+                                { autoButton?.text = "Auto" }
+                            )
+                            return
+                        }
+                        statusView.text = "Auto '${set.name}' starts in $n..."
+                        mainHandler.postDelayed({ tick(n - 1) }, 1000)
+                    }
+                    tick(3)
+                }
+            }
+        }
+        autoButton = auto
+
+        val order = makeButton("Any order") {
+            val set = AutoStore.active(me)
+            if (set == null) {
+                statusView.text = "No Auto set yet. Use Pic Rec first."
+            } else {
+                val updated = set.copy(ordered = !set.ordered)
+                AutoStore.save(me, AutoStore.load(me).map { if (it.id == set.id) updated else it })
+                refreshOrderLabel()
+                statusView.text = if (updated.ordered) {
+                    "Auto: in order (picture 1, then 2, then 3...)"
+                } else {
+                    "Auto: any order (whichever picture shows up)"
+                }
+                if (AutoRunner.running) {
+                    statusView.text = statusView.text.toString() + ". Restart Auto to apply."
+                }
+            }
+        }
+        orderButton = order
+        refreshOrderLabel()
 
         val gap = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { rightMargin = dp(6) }
-        row.addView(play, gap)
-        row.addView(stop, gap)
-        row.addView(rec, gap)
-        row.addView(hide)
+        row1.addView(play, gap)
+        row1.addView(stop, gap)
+        row1.addView(rec, gap)
+        row1.addView(hide)
+        row2.addView(pic, gap)
+        row2.addView(auto, gap)
+        row2.addView(order)
 
         root.addView(title)
         root.addView(statusView)
-        root.addView(row)
+        root.addView(row1)
+        root.addView(row2)
 
         var startX = 0
         var startY = 0
