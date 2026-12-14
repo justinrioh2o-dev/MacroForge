@@ -20,9 +20,28 @@ data class AutoRule(
     val rx: Int = 0,
     val ry: Int = 0,
     val rw: Int = 0,
-    val rh: Int = 0
+    val rh: Int = 0,
+    val recX: Int = -1,
+    val recY: Int = -1,
+    val seq: Int = 0,
+    val priority: Int = 0,
+    val was: String = ""
 ) {
+    // Where a "button" rule presses: the chosen spot, else where you tapped when recording.
+    fun pressX(): Int = if (tapX >= 0) tapX else recX
+    fun pressY(): Int = if (tapY >= 0) tapY else recY
+
     fun label(): String {
+        if (kind == "button") {
+            val px = pressX()
+            val py = pressY()
+            val spot = if (px >= 0 && py >= 0) "($px, $py)" else "(no spot saved)"
+            return when (action) {
+                "hold" -> "Tap only: hold $spot for $holdMs ms"
+                "swipe" -> "Tap only: swipe from $spot by ($dx, $dy)"
+                else -> "Tap only: tap $spot"
+            }
+        }
         val what = if (kind == "text") "text '$text'" else "picture '$target'"
         val where = if (tapX >= 0) "at ($tapX, $tapY)" else "on it"
         val act = when (action) {
@@ -42,6 +61,17 @@ data class AutoSet(
     val cooldownMs: Long = 1000L,
     val scanMs: Long = 400L
 )
+
+// seq > 0: the rule belongs to that sequence group.
+// seq < 0: the rule is explicitly "any order".
+// seq == 0: the rule follows the set default (any order, or one big sequence).
+// Returns 0 for any order, or the group number for a sequence.
+fun groupOf(rule: AutoRule, setOrdered: Boolean): Int = when {
+    rule.seq > 0 -> rule.seq
+    rule.seq < 0 -> 0
+    setOrdered -> 100000
+    else -> 0
+}
 
 object AutoStore {
     private const val PREFS = "macroforge"
@@ -72,7 +102,12 @@ object AutoStore {
                     r.optInt("rx"),
                     r.optInt("ry"),
                     r.optInt("rw"),
-                    r.optInt("rh")
+                    r.optInt("rh"),
+                    r.optInt("recX", -1),
+                    r.optInt("recY", -1),
+                    r.optInt("seq", 0),
+                    r.optInt("priority", 0),
+                    r.optString("was", "")
                 )
             }
             AutoSet(
@@ -109,6 +144,11 @@ object AutoStore {
                         .put("ry", r.ry)
                         .put("rw", r.rw)
                         .put("rh", r.rh)
+                        .put("recX", r.recX)
+                        .put("recY", r.recY)
+                        .put("seq", r.seq)
+                        .put("priority", r.priority)
+                        .put("was", r.was)
                 )
             }
             array.put(
