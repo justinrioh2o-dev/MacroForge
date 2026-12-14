@@ -10,12 +10,27 @@ data class AutoRule(
     val holdMs: Long = 600L,
     val dx: Int = 0,
     val dy: Int = 0,
-    val threshold: Int = 85
+    val threshold: Int = 85,
+    val kind: String = "image",
+    val text: String = "",
+    val exact: Boolean = false,
+    val tapX: Int = -1,
+    val tapY: Int = -1,
+    val local: Boolean = false,
+    val rx: Int = 0,
+    val ry: Int = 0,
+    val rw: Int = 0,
+    val rh: Int = 0
 ) {
-    fun label(): String = when (action) {
-        "hold" -> "Hold '$target' for $holdMs ms"
-        "swipe" -> "Swipe from '$target' by ($dx, $dy) in $holdMs ms"
-        else -> "Tap '$target'"
+    fun label(): String {
+        val what = if (kind == "text") "text '$text'" else "picture '$target'"
+        val where = if (tapX >= 0) "at ($tapX, $tapY)" else "on it"
+        val act = when (action) {
+            "hold" -> "hold $where for $holdMs ms"
+            "swipe" -> "swipe $where by ($dx, $dy)"
+            else -> "tap $where"
+        }
+        return "If $what appears: $act"
     }
 }
 
@@ -42,12 +57,22 @@ object AutoStore {
             val rules = (0 until rulesArray.length()).map { j ->
                 val r = rulesArray.getJSONObject(j)
                 AutoRule(
-                    r.getString("target"),
+                    r.optString("target", ""),
                     r.optString("action", "tap"),
                     r.optLong("holdMs", 600L),
                     r.optInt("dx"),
                     r.optInt("dy"),
-                    r.optInt("threshold", 85)
+                    r.optInt("threshold", 85),
+                    r.optString("kind", "image"),
+                    r.optString("text", ""),
+                    r.optBoolean("exact", false),
+                    r.optInt("tapX", -1),
+                    r.optInt("tapY", -1),
+                    r.optBoolean("local", false),
+                    r.optInt("rx"),
+                    r.optInt("ry"),
+                    r.optInt("rw"),
+                    r.optInt("rh")
                 )
             }
             AutoSet(
@@ -74,6 +99,16 @@ object AutoStore {
                         .put("dx", r.dx)
                         .put("dy", r.dy)
                         .put("threshold", r.threshold)
+                        .put("kind", r.kind)
+                        .put("text", r.text)
+                        .put("exact", r.exact)
+                        .put("tapX", r.tapX)
+                        .put("tapY", r.tapY)
+                        .put("local", r.local)
+                        .put("rx", r.rx)
+                        .put("ry", r.ry)
+                        .put("rw", r.rw)
+                        .put("rh", r.rh)
                 )
             }
             array.put(
