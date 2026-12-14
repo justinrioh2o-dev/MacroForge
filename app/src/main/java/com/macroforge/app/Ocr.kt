@@ -36,7 +36,8 @@ object Ocr {
     }
 
     // Finds the best match for the text you typed (not case sensitive).
-    fun find(result: OcrResult, query: String): TextHit? {
+    // exact = true only accepts a word or line that equals the text.
+    fun find(result: OcrResult, query: String, exact: Boolean = false): TextHit? {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return null
         val oneWord = !q.contains(" ")
@@ -44,10 +45,25 @@ object Ocr {
             result.words.firstOrNull { it.text.lowercase() == q }?.let { return it }
         }
         result.lines.firstOrNull { it.text.lowercase() == q }?.let { return it }
+        if (exact) return null
         if (oneWord) {
             result.words.firstOrNull { it.text.lowercase().contains(q) }?.let { return it }
         }
         result.lines.firstOrNull { it.text.lowercase().contains(q) }?.let { return it }
         return null
+    }
+
+    // The text under a screen point. Short lines (like buttons) are returned whole,
+    // long lines return just the word that was tapped.
+    fun at(result: OcrResult, x: Int, y: Int): TextHit? {
+        val pad = 12
+        fun hits(h: TextHit): Boolean =
+            x >= h.box.left - pad && x <= h.box.right + pad &&
+                y >= h.box.top - pad && y <= h.box.bottom + pad
+        val line = result.lines.firstOrNull { hits(it) }
+        if (line != null && line.text.trim().length <= 24) return line
+        val word = result.words.firstOrNull { hits(it) }
+        if (word != null) return word
+        return line
     }
 }
