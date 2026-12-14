@@ -126,9 +126,10 @@ object AutoRunner {
     private fun perform(service: MacroAccessibilityService, rule: AutoRule, px: Int, py: Int) {
         val latch = CountDownLatch(1)
         val done: (Boolean) -> Unit = { latch.countDown() }
+        val cap = ScreenCaptureService.instance
         val metrics = service.resources.displayMetrics
-        val maxX = (metrics.widthPixels - 1).toFloat()
-        val maxY = (metrics.heightPixels - 1).toFloat()
+        val maxX = ((cap?.width ?: metrics.widthPixels) - 1).toFloat()
+        val maxY = ((cap?.height ?: metrics.heightPixels) - 1).toFloat()
         mainHandler.post {
             val x = px.toFloat().coerceIn(0f, maxX)
             val y = py.toFloat().coerceIn(0f, maxY)
