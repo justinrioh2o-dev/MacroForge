@@ -68,6 +68,8 @@ fun AppRoot() {
         TargetsScreen(onBack = { screen = "dashboard" })
     } else if (screen == "find") {
         FindTestScreen(onBack = { screen = "dashboard" })
+    } else if (screen == "text") {
+        TextTestScreen(onBack = { screen = "dashboard" })
     } else if (screen == "autosets") {
         AutoSetsScreen(
             sets = autoSets,
@@ -154,7 +156,8 @@ fun AppRoot() {
                     message = "Panel is showing. Press Home and open any app."
                 }
             },
-            onOpenAuto = { screen = "autosets" }
+            onOpenAuto = { screen = "autosets" },
+            onOpenText = { screen = "text" }
         )
     }
 }
