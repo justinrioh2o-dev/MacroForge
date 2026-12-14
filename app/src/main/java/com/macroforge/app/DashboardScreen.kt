@@ -23,7 +23,8 @@ fun DashboardScreen(
     onOpenTargets: () -> Unit,
     onOpenFind: () -> Unit,
     onSelectFloating: (Macro) -> Unit,
-    onTogglePanel: () -> Unit
+    onTogglePanel: () -> Unit,
+    onOpenAuto: () -> Unit = {}
 ) {
     Scaffold(
         floatingActionButton = {
@@ -44,8 +45,11 @@ fun DashboardScreen(
                 TextButton(onClick = onOpenTargets) { Text("Targets") }
                 TextButton(onClick = onOpenFind) { Text("Find") }
             }
-            OutlinedButton(onClick = onTogglePanel) {
-                Text(if (panelVisible) "Hide floating panel" else "Show floating panel")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onTogglePanel) {
+                    Text(if (panelVisible) "Hide floating panel" else "Show floating panel")
+                }
+                OutlinedButton(onClick = onOpenAuto) { Text("Auto sets") }
             }
             if (message.isNotEmpty()) {
                 Text(message, style = MaterialTheme.typography.bodySmall)
