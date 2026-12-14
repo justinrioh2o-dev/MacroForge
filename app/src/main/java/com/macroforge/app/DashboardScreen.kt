@@ -24,7 +24,8 @@ fun DashboardScreen(
     onOpenFind: () -> Unit,
     onSelectFloating: (Macro) -> Unit,
     onTogglePanel: () -> Unit,
-    onOpenAuto: () -> Unit = {}
+    onOpenAuto: () -> Unit = {},
+    onOpenText: () -> Unit = {}
 ) {
     Scaffold(
         floatingActionButton = {
@@ -44,6 +45,7 @@ fun DashboardScreen(
                 TextButton(onClick = onOpenTest) { Text("Tap test") }
                 TextButton(onClick = onOpenTargets) { Text("Targets") }
                 TextButton(onClick = onOpenFind) { Text("Find") }
+                TextButton(onClick = onOpenText) { Text("Text") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onTogglePanel) {
