@@ -7,14 +7,19 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.hypot
 
 class MacroAccessibilityService : AccessibilityService() {
 
@@ -77,26 +82,45 @@ class MacroAccessibilityService : AccessibilityService() {
         recorder.cancel()
         AutoRunner.stop()
         val p = panel ?: return
+        panel = null
         try {
             windowManager?.removeView(p)
         } catch (e: Exception) {
         }
-        panel = null
     }
 
-    private fun makeButton(label: String, onClick: () -> Unit): Button {
+    private fun bg(
+        color: Int,
+        radius: Int,
+        oval: Boolean = false,
+        strokeColor: Int = 0,
+        strokeWidth: Int = 0
+    ): GradientDrawable {
+        return GradientDrawable().apply {
+            if (oval) {
+                shape = GradientDrawable.OVAL
+            } else {
+                cornerRadius = radius.toFloat()
+            }
+            setColor(color)
+            if (strokeWidth > 0) setStroke(strokeWidth, strokeColor)
+        }
+    }
+
+    private fun makeButton(label: String, color: Int, onClick: () -> Unit): Button {
         val d = resources.displayMetrics.density
         return Button(this).apply {
             text = label
             isAllCaps = false
             textSize = 12f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.rgb(90, 70, 160))
+            background = bg(color, (14 * d).toInt())
+            stateListAnimator = null
             minWidth = 0
             minHeight = 0
             minimumWidth = 0
             minimumHeight = 0
-            setPadding((10 * d).toInt(), (6 * d).toInt(), (10 * d).toInt(), (6 * d).toInt())
+            setPadding((8 * d).toInt(), (9 * d).toInt(), (8 * d).toInt(), (9 * d).toInt())
             setOnClickListener { onClick() }
         }
     }
@@ -109,32 +133,77 @@ class MacroAccessibilityService : AccessibilityService() {
         fun dp(v: Int) = (v * d).toInt()
         val me = this@MacroAccessibilityService
 
-        val root = LinearLayout(this).apply {
+        val purple = Color.rgb(103, 80, 164)
+        val green = Color.rgb(46, 125, 50)
+        val red = Color.rgb(198, 40, 40)
+        val blue = Color.rgb(21, 101, 192)
+        val neutral = Color.rgb(64, 59, 88)
+
+        val container = FrameLayout(this)
+        val panelView = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.argb(230, 30, 30, 40))
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = bg(
+                Color.argb(244, 27, 25, 40),
+                dp(20),
+                strokeColor = Color.argb(70, 255, 255, 255),
+                strokeWidth = dp(1)
+            )
+            setPadding(dp(12), dp(8), dp(12), dp(12))
+            minimumWidth = dp(250)
         }
-        val title = TextView(this).apply {
-            text = "MacroForge  (drag here)"
+        val bubble = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            textSize = 12f
+            text = "M"
         }
+        container.addView(
+            panelView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
+        container.addView(bubble, FrameLayout.LayoutParams(dp(52), dp(52)))
+        bubble.visibility = View.GONE
+
+        val title = TextView(this).apply {
+            text = "MacroForge"
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val minimize = TextView(this).apply {
+            text = "–"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        }
+        val close = TextView(this).apply {
+            text = "×"
+            setTextColor(Color.rgb(255, 138, 128))
+            textSize = 20f
+            setPadding(dp(12), dp(4), dp(4), dp(4))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(minimize)
+        header.addView(close)
+
         val statusView = TextView(this).apply {
             text = "Ready"
-            setTextColor(Color.LTGRAY)
+            setTextColor(Color.rgb(205, 200, 220))
             textSize = 12f
-            maxWidth = dp(260)
+            maxWidth = dp(250)
             maxLines = 4
+            setPadding(0, 0, 0, dp(4))
         }
-        val row1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(6), 0, 0)
-        }
-        val row3 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(6), 0, 0)
-        }
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -159,6 +228,87 @@ class MacroAccessibilityService : AccessibilityService() {
         var autoButton: Button? = null
         var orderButton: Button? = null
         var spotButton: Button? = null
+
+        fun refreshBubble() {
+            val state = when {
+                recorder.active || recCounting -> "REC" to red
+                AutoRunner.running || autoCounting -> "AUTO" to green
+                MacroRunner.running || counting -> "PLAY" to blue
+                else -> "M" to purple
+            }
+            bubble.text = state.first
+            bubble.background = bg(
+                state.second,
+                0,
+                oval = true,
+                strokeColor = Color.argb(170, 255, 255, 255),
+                strokeWidth = dp(2)
+            )
+        }
+
+        fun clamp() {
+            container.post {
+                val w = container.width
+                val h = container.height
+                val maxX = maxOf(0, resources.displayMetrics.widthPixels - w)
+                val maxY = maxOf(0, resources.displayMetrics.heightPixels - h)
+                params.x = params.x.coerceIn(0, maxX)
+                params.y = params.y.coerceIn(0, maxY)
+                try {
+                    wm.updateViewLayout(container, params)
+                } catch (e: Exception) {
+                }
+            }
+        }
+
+        fun collapse() {
+            panelView.visibility = View.GONE
+            bubble.visibility = View.VISIBLE
+            refreshBubble()
+            clamp()
+        }
+
+        fun expand() {
+            bubble.visibility = View.GONE
+            panelView.visibility = View.VISIBLE
+            clamp()
+        }
+
+        fun attachDrag(handle: View, onTap: (() -> Unit)?) {
+            var startX = 0
+            var startY = 0
+            var touchX = 0f
+            var touchY = 0f
+            var moved = false
+            handle.setOnTouchListener { _, e ->
+                when (e.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        startX = params.x
+                        startY = params.y
+                        touchX = e.rawX
+                        touchY = e.rawY
+                        moved = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - touchX
+                        val dy = e.rawY - touchY
+                        if (!moved && hypot(dx, dy) > dp(8)) moved = true
+                        if (moved) {
+                            params.x = startX + dx.toInt()
+                            params.y = startY + dy.toInt()
+                            wm.updateViewLayout(container, params)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) onTap?.invoke()
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
 
         fun busy(): Boolean =
             counting || recCounting || autoCounting ||
@@ -192,16 +342,17 @@ class MacroAccessibilityService : AccessibilityService() {
                         return
                     }
                     statusView.text = if (!auto) {
-                        "Rec on. Do your taps. Press Save when done."
+                        "Rec on. Do your taps, then tap the bubble and press Save."
                     } else if (recorder.spotMode) {
-                        "Auto Rec (spot). Tap what to watch for (not pressed), then tap the spot to press. Press Save when done."
+                        "Auto Rec (spot). Tap what to watch for (not pressed), then the spot to press. Tap the bubble and press Save when done."
                     } else {
-                        "Auto Rec on. Tap things you want it to find (pictures or text). Press Save when done."
+                        "Auto Rec on. Tap things you want it to find. Tap the bubble and press Save when done."
                     }
                     if (auto) autoRecButton?.text = "Save" else recButton?.text = "Save"
+                    collapse()
                     try {
-                        wm.removeView(root)
-                        wm.addView(root, params)
+                        wm.removeView(container)
+                        wm.addView(container, params)
                     } catch (e: Exception) {
                     }
                     return
@@ -212,7 +363,7 @@ class MacroAccessibilityService : AccessibilityService() {
             tick(3)
         }
 
-        val play = makeButton("Play") {
+        val play = makeButton("Play", green) {
             val id = FloatingPrefs.getId(me)
             val macro = MacroStore.load(me).firstOrNull { it.id == id }
             if (busy()) {
@@ -239,6 +390,7 @@ class MacroAccessibilityService : AccessibilityService() {
                             macro.repeat,
                             macro.gapMs
                         )
+                        collapse()
                         return
                     }
                     statusView.text = "Starting in $n..."
@@ -248,7 +400,7 @@ class MacroAccessibilityService : AccessibilityService() {
             }
         }
 
-        val stop = makeButton("Stop") {
+        val stop = makeButton("Stop", red) {
             countToken += 1
             counting = false
             recToken += 1
@@ -266,15 +418,17 @@ class MacroAccessibilityService : AccessibilityService() {
                 MacroRunner.stop()
                 statusView.text = "Stopped"
             }
+            refreshBubble()
         }
 
-        val rec = makeButton("Rec") {
+        val rec = makeButton("Rec", purple) {
             if (recorder.active) {
                 if (recorder.pictureMode) {
                     statusView.text = "Finish Auto Rec first (press its Save)"
                 } else {
                     statusView.text = recorder.finish()
                     recButton?.text = "Rec"
+                    refreshBubble()
                 }
             } else if (recCounting) {
                 recToken += 1
@@ -286,9 +440,7 @@ class MacroAccessibilityService : AccessibilityService() {
         }
         recButton = rec
 
-        val hide = makeButton("Hide") { hidePanel() }
-
-        val autoRec = makeButton("Auto Rec") {
+        val autoRec = makeButton("Auto Rec", purple) {
             if (recorder.active) {
                 if (!recorder.pictureMode) {
                     statusView.text = "Finish Rec first (press its Save)"
@@ -298,6 +450,7 @@ class MacroAccessibilityService : AccessibilityService() {
                     if (!message.startsWith("Still reading")) {
                         autoRecButton?.text = "Auto Rec"
                         refreshOrderLabel()
+                        refreshBubble()
                     }
                 }
             } else if (recCounting) {
@@ -310,20 +463,23 @@ class MacroAccessibilityService : AccessibilityService() {
         }
         autoRecButton = autoRec
 
-        val auto = makeButton("Auto") {
+        val auto = makeButton("Auto", green) {
             if (AutoRunner.running || autoCounting) {
                 autoToken += 1
                 autoCounting = false
                 AutoRunner.stop()
                 autoButton?.text = "Auto"
                 statusView.text = "Auto stopped"
+                refreshBubble()
             } else if (busy()) {
                 statusView.text = "Press Stop first"
             } else {
                 val set = AutoStore.active(me)
                 if (set == null || set.rules.isEmpty()) {
                     statusView.text = "No Auto set yet. Use Auto Rec first."
-                } else if (ScreenCaptureService.instance == null) {
+                } else if (ScreenCaptureService.instance == null &&
+                    set.rules.any { it.kind != "button" }
+                ) {
                     statusView.text =
                         "Screen capture is OFF. Open a macro in the app and tap Start screen capture first."
                 } else {
@@ -341,6 +497,7 @@ class MacroAccessibilityService : AccessibilityService() {
                                 { statusView.text = it },
                                 { autoButton?.text = "Auto" }
                             )
+                            collapse()
                             return
                         }
                         statusView.text = "Auto '${set.name}' starts in $n..."
@@ -352,7 +509,7 @@ class MacroAccessibilityService : AccessibilityService() {
         }
         autoButton = auto
 
-        val order = makeButton("Any order") {
+        val order = makeButton("Any order", neutral) {
             val set = AutoStore.active(me)
             if (set == null) {
                 statusView.text = "No Auto set yet. Use Auto Rec first."
@@ -373,7 +530,7 @@ class MacroAccessibilityService : AccessibilityService() {
         orderButton = order
         refreshOrderLabel()
 
-        val spot = makeButton(if (recorder.spotMode) "Tap: a spot" else "Tap: on it") {
+        val spot = makeButton(if (recorder.spotMode) "Tap: a spot" else "Tap: on it", neutral) {
             if (recorder.active || recCounting) {
                 statusView.text = "Change this before you start recording"
             } else {
@@ -388,53 +545,11 @@ class MacroAccessibilityService : AccessibilityService() {
         }
         spotButton = spot
 
-        val gap = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { rightMargin = dp(6) }
-        row1.addView(play, gap)
-        row1.addView(stop, gap)
-        row1.addView(rec, gap)
-        row1.addView(hide)
-        row2.addView(autoRec, gap)
-        row2.addView(auto, gap)
-        row2.addView(order)
-        row3.addView(spot)
-
-        root.addView(title)
-        root.addView(statusView)
-        root.addView(row1)
-        root.addView(row2)
-        root.addView(row3)
-
-        var startX = 0
-        var startY = 0
-        var touchX = 0f
-        var touchY = 0f
-        title.setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = params.x
-                    startY = params.y
-                    touchX = e.rawX
-                    touchY = e.rawY
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = startX + (e.rawX - touchX).toInt()
-                    params.y = startY + (e.rawY - touchY).toInt()
-                    wm.updateViewLayout(root, params)
-                    true
-                }
-                else -> false
+        fun row(vararg views: View): LinearLayout {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(6), 0, 0)
             }
-        }
-
-        wm.addView(root, params)
-        panel = root
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
-
-    override fun onInterrupt() {}
-}
+            views.forEachIndexed { i, v ->
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                if (i < views
