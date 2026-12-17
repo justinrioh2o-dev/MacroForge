@@ -1,12 +1,6 @@
 package com.macroforge.app
 
-import android.app.Activity
-import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
-import android.media.projection.MediaProjectionManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
@@ -24,6 +18,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 @Composable
 fun FindTestScreen(onBack: () -> Unit) {
@@ -34,21 +29,15 @@ fun FindTestScreen(onBack: () -> Unit) {
     var found by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var thresholdText by remember { mutableStateOf("85") }
+    var captureOn by remember { mutableStateOf(ScreenCaptureService.instance != null) }
     val targets = remember { TargetStore.list(context) }
     val cvReady = remember { Vision.init() }
+    val startCapture = rememberCaptureStarter { status = it }
 
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val data = result.data
-        if (result.resultCode == Activity.RESULT_OK && data != null) {
-            val intent = Intent(context, ScreenCaptureService::class.java)
-                .putExtra(ScreenCaptureService.EXTRA_CODE, result.resultCode)
-                .putExtra(ScreenCaptureService.EXTRA_DATA, data)
-            context.startForegroundService(intent)
-            status = "Permission granted. Capture is starting..."
-        } else {
-            status = "Permission denied"
+    LaunchedEffect(Unit) {
+        while (true) {
+            captureOn = ScreenCaptureService.instance != null
+            delay(500)
         }
     }
 
@@ -59,7 +48,7 @@ fun FindTestScreen(onBack: () -> Unit) {
             return
         }
         if (ScreenCaptureService.instance == null) {
-            status = "Start capture first"
+            status = "Start screen capture first"
             return
         }
         val target = TargetStore.load(context, name)
@@ -78,7 +67,9 @@ fun FindTestScreen(onBack: () -> Unit) {
                 status = "Searching..."
                 Thread {
                     try {
+                        val started = System.currentTimeMillis()
                         val m = Vision.find(bmp, target)
+                        val ms = System.currentTimeMillis() - started
                         mainHandler.post {
                             match = m
                             if (m == null) {
@@ -86,7 +77,7 @@ fun FindTestScreen(onBack: () -> Unit) {
                                 status = "Target is bigger than the screen"
                             } else if (m.score >= threshold) {
                                 found = true
-                                status = "Found at (${m.x}, ${m.y}), score ${"%.2f".format(m.score)}"
+                                status = "Found at (${m.x}, ${m.y}), score ${"%.2f".format(m.score)} in $ms ms"
                                 if (tapIt) {
                                     val service = MacroAccessibilityService.instance
                                     if (service == null) {
@@ -117,73 +108,82 @@ fun FindTestScreen(onBack: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Find test",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = onBack) { Text("Back") }
-        }
-        Text("OpenCV: ${if (cvReady) "ready" else "failed to load"}")
-        Text("Status: $status")
+        ScreenHeader("Find image", "Test whether a saved picture can be found", onBack)
 
-        Text("Choose a target", style = MaterialTheme.typography.titleMedium)
-        if (targets.isEmpty()) {
-            Text("No targets yet. Save one in Targets first.")
+        SectionCard("Status") {
+            Text("OpenCV: ${if (cvReady) "ready" else "failed to load"}")
+            Text("Screen capture: ${if (captureOn) "ON" else "OFF"}")
+            StatusBanner(status)
         }
-        targets.forEach { t ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected == t, onClick = { selected = t })
-                Text(t)
+
+        SectionCard("Choose a target") {
+            if (targets.isEmpty()) {
+                Text("No targets yet. Save one in Targets first.")
             }
+            targets.forEach { t ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(selected = selected == t, onClick = { selected = t })
+                    val thumb = remember(t) { TargetStore.load(context, t) }
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb.asImageBitmap(),
+                            contentDescription = t,
+                            modifier = Modifier
+                                .height(40.dp)
+                                .widthIn(max = 80.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                    Text("  $t")
+                }
+            }
+            NumberField(
+                "Match threshold % (50-100)",
+                thresholdText,
+                { thresholdText = it },
+                Modifier.fillMaxWidth()
+            )
         }
-        NumberField(
-            "Match threshold % (50-100)",
-            thresholdText,
-            { thresholdText = it },
-            Modifier.fillMaxWidth()
-        )
 
-        Button(onClick = {
-            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
-                as MediaProjectionManager
-            launcher.launch(manager.createScreenCaptureIntent())
-        }) { Text("1. Start capture") }
-        Button(onClick = { runFind(false) }) { Text("2. Find in 5s") }
-        Button(onClick = { runFind(true) }) { Text("3. Find and tap in 5s") }
-        OutlinedButton(onClick = {
-            ScreenCaptureService.instance?.release()
-            status = "Capture stopped"
-        }) { Text("Stop capture") }
+        SectionCard("Run it") {
+            OutlinedButton(onClick = startCapture) { Text("1. Start screen capture") }
+            Button(onClick = { runFind(false) }) { Text("2. Find in 5s") }
+            Button(onClick = { runFind(true) }) { Text("3. Find and tap in 5s") }
+            OutlinedButton(onClick = {
+                ScreenCaptureService.instance?.release()
+                status = "Capture stopped"
+            }) { Text("Stop capture") }
+        }
 
         val current = shot
         if (current != null) {
             val ratio = current.width.toFloat() / current.height.toFloat()
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(ratio)
-            ) {
-                Image(
-                    bitmap = current.asImageBitmap(),
-                    contentDescription = "Captured screen",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds
-                )
-                val m = match
-                if (m != null) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val sc = size.width / current.width
-                        drawRect(
-                            color = if (found) Color.Green else Color.Red,
-                            topLeft = Offset((m.x - m.w / 2f) * sc, (m.y - m.h / 2f) * sc),
-                            size = Size(m.w * sc, m.h * sc),
-                            style = Stroke(width = 6f)
-                        )
+            SectionCard("Result") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(ratio)
+                ) {
+                    Image(
+                        bitmap = current.asImageBitmap(),
+                        contentDescription = "Captured screen",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.FillBounds
+                    )
+                    val m = match
+                    if (m != null) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val sc = size.width / current.width
+                            drawRect(
+                                color = if (found) Color.Green else Color.Red,
+                                topLeft = Offset((m.x - m.w / 2f) * sc, (m.y - m.h / 2f) * sc),
+                                size = Size(m.w * sc, m.h * sc),
+                                style = Stroke(width = 6f)
+                            )
+                        }
                     }
                 }
             }
