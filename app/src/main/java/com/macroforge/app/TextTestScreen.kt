@@ -8,7 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -97,68 +96,73 @@ fun TextTestScreen(onBack: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Text test",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(onClick = onBack) { Text("Back") }
+        ScreenHeader("Find text", "Test how well your screen can be read", onBack)
+
+        SectionCard("Status") {
+            Text("Screen capture: ${if (captureOn) "ON" else "OFF"}")
+            StatusBanner(status)
+            OutlinedButton(onClick = startCapture) { Text("1. Start screen capture") }
         }
-        Text("Screen capture: ${if (captureOn) "ON" else "OFF"}")
-        Text("Status: $status")
-        OutlinedButton(onClick = startCapture) { Text("1. Start screen capture") }
-        Button(onClick = { run(false, false) }) { Text("2. Read screen in 5s") }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("Text to find (words or numbers)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Button(onClick = { run(true, false) }) { Text("3. Find text in 5s") }
-        Button(onClick = { run(true, true) }) { Text("4. Find text and tap in 5s") }
+
+        SectionCard("Read the screen") {
+            Button(onClick = { run(false, false) }) { Text("2. Read screen in 5s") }
+        }
+
+        SectionCard("Find some text") {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Text to find (words or numbers)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(onClick = { run(true, false) }) { Text("3. Find text in 5s") }
+            OutlinedButton(onClick = { run(true, true) }) { Text("4. Find text and tap in 5s") }
+        }
 
         val current = shot
         if (current != null) {
             val ratio = current.width.toFloat() / current.height.toFloat()
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(ratio)
-            ) {
-                Image(
-                    bitmap = current.asImageBitmap(),
-                    contentDescription = "Captured screen",
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.FillBounds
-                )
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val sc = size.width / current.width
-                    lines.forEach { h ->
-                        drawRect(
-                            color = Color(0xFF3F51B5),
-                            topLeft = Offset(h.box.left * sc, h.box.top * sc),
-                            size = Size(h.box.width() * sc, h.box.height() * sc),
-                            style = Stroke(width = 2f)
-                        )
-                    }
-                    val f = found
-                    if (f != null) {
-                        drawRect(
-                            color = Color.Green,
-                            topLeft = Offset(f.box.left * sc, f.box.top * sc),
-                            size = Size(f.box.width() * sc, f.box.height() * sc),
-                            style = Stroke(width = 6f)
-                        )
+            SectionCard("Result") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(ratio)
+                ) {
+                    Image(
+                        bitmap = current.asImageBitmap(),
+                        contentDescription = "Captured screen",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.FillBounds
+                    )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val sc = size.width / current.width
+                        lines.forEach { h ->
+                            drawRect(
+                                color = Color(0xFF3F51B5),
+                                topLeft = Offset(h.box.left * sc, h.box.top * sc),
+                                size = Size(h.box.width() * sc, h.box.height() * sc),
+                                style = Stroke(width = 2f)
+                            )
+                        }
+                        val f = found
+                        if (f != null) {
+                            drawRect(
+                                color = Color.Green,
+                                topLeft = Offset(f.box.left * sc, f.box.top * sc),
+                                size = Size(f.box.width() * sc, f.box.height() * sc),
+                                style = Stroke(width = 6f)
+                            )
+                        }
                     }
                 }
             }
-            Text("Text it read (${lines.size} lines)", style = MaterialTheme.typography.titleMedium)
-            lines.take(60).forEach { Text("- ${it.text}") }
+            SectionCard("Text it read (${lines.size} lines)") {
+                lines.take(60).forEach { Text("- ${it.text}") }
+            }
         }
     }
 }
